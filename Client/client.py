@@ -29,6 +29,7 @@ async def main():
         args.name,
         on_text=lambda sender, text: print(f"\n[{sender}] {text}"),
         on_file=lambda sender, path: print(f"\n[{sender}] dosya alındı: {path}"),
+        on_disconnect=lambda reason: print(f"\n[!] Sunucu bağlantısı kapandı: {reason}. Çıkmak için /quit yazın."),
         out_dir=args.out,
     )
     try:

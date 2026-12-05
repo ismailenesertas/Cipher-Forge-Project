@@ -16,10 +16,12 @@ class ClientError(Exception):
 
 
 class Client:
-    def __init__(self, name, on_text=None, on_file=None, out_dir="downloads"):
+    def __init__(self, name, on_text=None, on_file=None, on_disconnect=None, out_dir="downloads"):
         self.name = name
         self.on_text = on_text or (lambda sender, text: None)
         self.on_file = on_file or (lambda sender, path: None)
+        # Bağlantı beklenmedik biçimde kapanınca çağrılır: on_disconnect(neden). close() ile kapatınca çağrılmaz.
+        self.on_disconnect = on_disconnect or (lambda reason: None)
         self.out_dir = out_dir
         self.mode = P.MODE_INSECURE
         self._reader = None
@@ -27,6 +29,7 @@ class Client:
         self._acks = {}
         self._incoming = {}
         self._task = None
+        self._closing = False
 
     async def connect(self, host, port=P.DEFAULT_PORT, mode=P.MODE_INSECURE):
         self.mode = mode
@@ -39,6 +42,7 @@ class Client:
         self._task = asyncio.create_task(self._listen())
 
     async def close(self):
+        self._closing = True
         if self._task:
             self._task.cancel()
             await asyncio.gather(self._task, return_exceptions=True)
@@ -76,6 +80,7 @@ class Client:
             self._acks.pop(ack_key, None)
 
     async def _listen(self):
+        reason = "bağlantı koptu"
         try:
             while True:
                 header, payload = await P.read_frame(self._reader)
@@ -89,13 +94,18 @@ class Client:
                 elif kind == P.FILE_CHUNK:
                     self._receive_chunk(header, payload)
                 elif kind == P.ERROR:
-                    raise ClientError(header.get("reason", "sunucu hatası"))
+                    reason = header.get("reason", "sunucu hatası")
+                    break
         except (asyncio.IncompleteReadError, ConnectionError, asyncio.CancelledError):
             pass
+        except P.ProtocolError as exc:
+            reason = f"protokol hatası: {exc}"
         finally:
             for fut in self._acks.values():
                 if not fut.done():
-                    fut.set_exception(ClientError("bağlantı koptu"))
+                    fut.set_exception(ClientError(reason))
+            if not self._closing:
+                self.on_disconnect(reason)
 
     def _receive_chunk(self, header, payload):
         key = (header["from"], header["id"])

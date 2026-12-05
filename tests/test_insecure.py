@@ -76,5 +76,41 @@ class InsecureModeTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(await self.a.send_text("kimse yok"))
 
 
+class DisconnectTests(unittest.IsolatedAsyncioTestCase):
+    """Bağlantı kopması ve sunucu hatası: istemci çökmemeli, on_disconnect çağrılmalı."""
+
+    async def asyncSetUp(self):
+        self.server = Server(out_dir=tempfile.gettempdir(), log=lambda *_: None)
+        await self.server.start("127.0.0.1", 0)
+        self.reasons = []
+        self.client = Client("ali", on_disconnect=self.reasons.append)
+        await self.client.connect("127.0.0.1", self.server.port)
+
+    async def asyncTearDown(self):
+        await self.client.close()
+        await self.server.close()
+
+    async def test_server_error_reported(self):
+        await P.write_frame(self.client._writer, {"type": "BILINMEYEN"})
+        await asyncio.wait_for(self.client._task, 2)
+        self.assertEqual(len(self.reasons), 1)
+        self.assertIn("bilinmeyen mesaj tipi", self.reasons[0])
+
+    async def test_connection_drop_reported(self):
+        self.server.clients["ali"].close()       # sunucu tarafı bağlantıyı keser
+        await asyncio.wait_for(self.client._task, 2)
+        self.assertEqual(self.reasons, ["bağlantı koptu"])
+
+    async def test_pending_send_fails_on_drop(self):
+        self.server.clients["ali"].close()
+        await asyncio.wait_for(self.client._task, 2)
+        with self.assertRaises((ClientError, ConnectionError, asyncio.TimeoutError)):
+            await self.client.send_text("ulaşmayacak", timeout=1)
+
+    async def test_close_does_not_report(self):
+        await self.client.close()
+        self.assertEqual(self.reasons, [])
+
+
 if __name__ == "__main__":
     unittest.main()
