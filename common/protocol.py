@@ -22,7 +22,9 @@ MODE_INSECURE = "insecure"
 MODE_SECURE = "secure"
 
 MAX_FRAME = 64 * 1024 * 1024   # tek çerçeve üst sınırı
-CHUNK_SIZE = 64 * 1024         # dosya parça boyutu
+CHUNK_SIZE = 64 * 1024         # dosya parça boyutu (bir parçanın üst sınırı)
+MAX_FILE_SIZE = 50 * 1024 * 1024   # aktarılabilecek en büyük dosya
+MAX_ACTIVE_TRANSFERS = 4       # bir istemcinin aynı anda yarım bırakabileceği aktarım sayısı
 DEFAULT_PORT = 5000
 
 

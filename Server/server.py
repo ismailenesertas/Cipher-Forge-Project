@@ -54,6 +54,7 @@ class Server:
         finally:
             if name is not None and self.clients.get(name) is writer:
                 del self.clients[name]
+                self._drop_transfers(name)
                 self.log(f"[-] {name} ayrıldı")
             writer.close()
             try:
@@ -111,15 +112,35 @@ class Server:
                     return False
         return False
 
+    def _drop_transfers(self, sender):
+        """Bağlantısı kapanan istemcinin yarım kalmış aktarımlarını bellekten siler."""
+        for key in [k for k in self.transfers if k[0] == sender]:
+            del self.transfers[key]
+
     def _store_chunk(self, sender, header, payload):
         try:
-            transfer_id, index, total = header["id"], int(header["index"]), int(header["total"])
+            transfer_id, index, total = str(header["id"]), int(header["index"]), int(header["total"])
             filename = os.path.basename(str(header["name"]))
         except (KeyError, ValueError, TypeError) as exc:
             raise P.ProtocolError("FILE_CHUNK başlığı eksik") from exc
+        max_chunks = -(-P.MAX_FILE_SIZE // P.CHUNK_SIZE)   # yukarı yuvarlanmış bölme
         if not filename or total < 1 or not 0 <= index < total:
             raise P.ProtocolError("FILE_CHUNK başlığı geçersiz")
-        entry = self.transfers.setdefault((sender, transfer_id), {"name": filename, "chunks": {}, "total": total})
+        if total > max_chunks:
+            raise P.ProtocolError(f"dosya çok büyük (en fazla {P.MAX_FILE_SIZE // (1024 * 1024)} MB)")
+        if len(payload) > P.CHUNK_SIZE:
+            raise P.ProtocolError("dosya parçası çok büyük")
+        key = (sender, transfer_id)
+        entry = self.transfers.get(key)
+        if entry is None:
+            active = sum(1 for k in self.transfers if k[0] == sender)
+            if active >= P.MAX_ACTIVE_TRANSFERS:
+                raise P.ProtocolError("aynı anda çok fazla dosya aktarımı")
+            entry = self.transfers[key] = {"name": filename, "chunks": {}, "total": total}
+        elif entry["total"] != total or entry["name"] != filename:
+            raise P.ProtocolError("FILE_CHUNK başlığı aktarım boyunca değişti")
+        if index in entry["chunks"]:
+            raise P.ProtocolError("aynı dosya parçası iki kez gönderildi")
         entry["chunks"][index] = payload
         if len(entry["chunks"]) == entry["total"]:
             del self.transfers[(sender, transfer_id)]

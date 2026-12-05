@@ -59,6 +59,8 @@ class Client:
 
     async def send_file(self, path, timeout=30):
         name = os.path.basename(path)
+        if os.path.getsize(path) > P.MAX_FILE_SIZE:
+            raise ClientError(f"dosya çok büyük (en fazla {P.MAX_FILE_SIZE // (1024 * 1024)} MB)")
         with open(path, "rb") as f:
             data = f.read()
         transfer_id = uuid.uuid4().hex
