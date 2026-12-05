@@ -1,0 +1,3 @@
+# Kripto algoritmaları elle yazılmıştır; çalışmak için dış paket gerekmez.
+# Aşağıdakiler yalnızca arayüz içindir.
+customtkinter>=5.2,<6
