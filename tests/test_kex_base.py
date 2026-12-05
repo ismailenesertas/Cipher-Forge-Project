@@ -40,6 +40,13 @@ class KexBaseTests(unittest.TestCase):
         with self.assertRaises(TypeError):
             base.KeyExchange()
 
+    def test_load_methods(self):
+        from crypto import kex
+        loaded = kex.load_methods()
+        self.assertIn("KYBER", loaded)
+        self.assertTrue(set(loaded) <= set(kex.MODULES))
+        self.assertNotIn("DUMMY", loaded)
+
 
 if __name__ == "__main__":
     unittest.main()
