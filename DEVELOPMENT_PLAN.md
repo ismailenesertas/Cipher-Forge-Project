@@ -192,7 +192,7 @@ Sunum için `server.py --verbose` seçeneği: güvenli modda her mesajın şifre
 | `crypto/kex/__init__.py` | İsmail | Dört yöntemi içe aktararak registry'yi doldurur | 7 Ara |
 | `requirements.txt` | İsmail | `customtkinter` (arayüz), karşılaştırma kütüphanesi (yalnızca `Manual_AES`) | 3 Ara |
 | `Manual_AES/compare.py` | Reyyan | Rapor | 6 Ara |
-| `benchmark/benchmark.py`, `benchmark/results.csv` | İsmail | Rapor | 9 Ara |
+| `benchmark/run_benchmark.py`, `benchmark/results.csv` | İsmail | Rapor | 9 Ara (betik hazır) |
 | `captures/*.pcapng` | İsmail | Rapor | 10 Ara |
 
 **Fonksiyon imzaları (entegrasyonun dayandığı API, değiştirilmez):**
@@ -297,7 +297,7 @@ Modül "tamamlandı" sayılmak için `python -m unittest discover -s tests` komu
 
 ## 9. Benchmark (Aşama 4)
 
-`benchmark/benchmark.py` her yöntem için **10 ölçüm** yapar (`time.perf_counter`):
+`benchmark/run_benchmark.py` her yöntem için **10 ölçüm** yapar (`time.perf_counter`). Hazır olan tüm yöntemleri kendiliğinden bulur. Çalıştırma: `python benchmark/run_benchmark.py`.
 
 | Ölçü | Tanım (`base.py` ile aynı) |
 | --- | --- |
