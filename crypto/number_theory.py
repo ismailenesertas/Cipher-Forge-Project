@@ -1,4 +1,12 @@
-"""Modüler üs alma ve genişletilmiş Öklid ile ters bulma."""
+"""Modüler aritmetik, Miller-Rabin testi ve olası asal üretimi."""
+
+import secrets
+
+
+_SMALL_PRIMES = (
+    2, 3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37, 41,
+    43, 47, 53, 59, 61, 67, 71, 73, 79, 83, 89, 97,
+)
 
 
 def mod_pow(base: int, exp: int, mod: int) -> int:
@@ -58,3 +66,54 @@ def mod_inverse(a: int, m: int) -> int:
         raise ValueError("Sayı ve modül aralarında asal değil, modüler ters yok.")
     # a*x + m*y = 1 eşitliğinde m*y modül altında sıfır olur.
     return x % m
+
+
+def is_probable_prime(n: int, rounds: int = 40) -> bool:
+    """Küçük bölenleri eler, ardından Miller-Rabin ile olası asallığı sınar."""
+    if type(n) is not int or type(rounds) is not int:
+        raise TypeError("Sayı ve tur sayısı tam sayı olmalıdır.")
+    if rounds < 1:
+        raise ValueError("Tur sayısı pozitif olmalıdır.")
+    if n < 2:
+        return False
+    for prime in _SMALL_PRIMES:
+        if n % prime == 0:
+            return n == prime
+
+    # n - 1 = 2**s * d olacak şekilde tüm 2 çarpanlarını ayır. d tektir.
+    d = n - 1
+    s = 0
+    while d % 2 == 0:
+        d //= 2
+        s += 1
+
+    for _ in range(rounds):
+        base = 2 + secrets.randbelow(n - 3)  # 2 <= base <= n - 2
+        x = mod_pow(base, d, n)
+        if x == 1 or x == n - 1:
+            continue
+
+        # Her kare üssü ikiye katlar. Zincirde -1 (mod n) aranır.
+        for _ in range(s - 1):
+            x = (x * x) % n
+            if x == n - 1:
+                break
+        else:
+            # Döngü break olmadan bitti. Bu taban bileşikliğin tanığıdır.
+            return False
+    return True
+
+
+def generate_prime(bits: int) -> int:
+    """Üst iki biti ve son biti 1 olan, bits uzunluğunda olası asal üretir."""
+    if type(bits) is not int:
+        raise TypeError("Bit uzunluğu tam sayı olmalıdır.")
+    if bits < 2:
+        raise ValueError("Bit uzunluğu en az 2 olmalıdır.")
+
+    # 2 ve 3 bitte maske tek başına sırasıyla 3 ve 7'yi belirler.
+    mask = (3 << (bits - 2)) | 1
+    while True:
+        candidate = secrets.randbits(bits) | mask
+        if is_probable_prime(candidate):
+            return candidate
