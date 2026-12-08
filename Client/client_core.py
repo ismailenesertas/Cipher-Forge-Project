@@ -30,12 +30,56 @@ class Client:
         self._incoming = {}
         self._task = None
         self._closing = False
+        self._channel = None
+        self.session_info = {"mode": P.MODE_INSECURE, "kex": None,
+                             "handshake_ms": 0.0, "key_fingerprint": None}
 
-    async def connect(self, host, port=P.DEFAULT_PORT, mode=P.MODE_INSECURE):
+    async def connect(self, host, port=P.DEFAULT_PORT, mode=P.MODE_INSECURE, kex="RSA"):
+        if mode not in (P.MODE_INSECURE, P.MODE_SECURE):
+            raise ValueError("mode must be 'insecure' or 'secure'")
         self.mode = mode
         self._reader, self._writer = await asyncio.open_connection(host, port)
-        await P.write_frame(self._writer, {"type": P.HELLO, "name": self.name, "mode": mode})
-        header, _ = await P.read_frame(self._reader)
+        hello = {"type": P.HELLO, "name": self.name, "mode": mode}
+        if mode == P.MODE_SECURE:
+            hello["kex"] = kex
+        started = asyncio.get_running_loop().time()
+        await P.write_frame(self._writer, hello)
+        if mode == P.MODE_SECURE:
+            header, server_msg = await P.read_frame(self._reader)
+            if header.get("type") == P.ERROR:
+                await self.close()
+                raise ClientError(header.get("reason", "bağlantı reddedildi"))
+            if header.get("type") != P.KEX_SERVER:
+                await self.close()
+                raise ClientError("KEX_SERVER bekleniyordu")
+            try:
+                from crypto import kex as kex_package
+                from crypto.kex import base as kex_base
+                from crypto.sha256 import sha256
+                from common.secure_channel import SecureChannel
+                kex_package.load_methods()
+                exchange = kex_base.create(kex)
+                client_msg, shared_key = exchange.client_respond(server_msg)
+                await P.write_frame(self._writer, {"type": P.KEX_CLIENT}, client_msg)
+                transcript = sha256(kex.encode("ascii") + server_msg + client_msg)
+                self._channel = SecureChannel(shared_key, transcript, "client")
+                header, record = await P.read_frame(self._reader)
+                if header.get("type") != P.SECURE:
+                    raise ClientError("güvenli anahtar onayı bekleniyordu")
+                ack_header, _ = self._channel.open(record)
+                if ack_header.get("type") != P.ACK or ack_header.get("ref") != "hello":
+                    raise ClientError("güvenli anahtar onayı geçersiz")
+            except Exception as exc:
+                await self.close()
+                raise ClientError(f"güvenli el sıkışma başarısız: {exc}") from exc
+            self.session_info = {"mode": mode, "kex": kex,
+                                 "handshake_ms": (asyncio.get_running_loop().time() - started) * 1000,
+                                 "key_fingerprint": self._channel.key_fingerprint}
+        else:
+            header, _ = await P.read_frame(self._reader)
+            self.session_info = {"mode": mode, "kex": None,
+                                 "handshake_ms": (asyncio.get_running_loop().time() - started) * 1000,
+                                 "key_fingerprint": None}
         if header["type"] == P.ERROR:
             await self.close()
             raise ClientError(header.get("reason", "bağlantı reddedildi"))
@@ -52,6 +96,16 @@ class Client:
                 await self._writer.wait_closed()
             except (ConnectionError, OSError):
                 pass
+        self._channel = None
+
+    async def _write_frame(self, header, payload=b""):
+        if self.mode == P.MODE_SECURE:
+            if self._channel is None:
+                raise ClientError("güvenli kanal kurulmamış")
+            await P.write_frame(self._writer, {"type": P.SECURE},
+                                self._channel.seal(header, payload))
+        else:
+            await P.write_frame(self._writer, header, payload)
 
     async def send_text(self, text, timeout=10):
         msg_id = uuid.uuid4().hex
@@ -75,7 +129,7 @@ class Client:
     async def _send(self, header, payload, ack_key, timeout):
         fut = asyncio.get_running_loop().create_future()
         self._acks[ack_key] = fut
-        await P.write_frame(self._writer, header, payload)
+        await self._write_frame(header, payload)
         try:
             return await asyncio.wait_for(fut, timeout)
         finally:
@@ -86,6 +140,18 @@ class Client:
         try:
             while True:
                 header, payload = await P.read_frame(self._reader)
+                if self.mode == P.MODE_SECURE:
+                    if header.get("type") != P.SECURE:
+                        reason = "güvenli modda SECURE çerçevesi gerekli"
+                        break
+                    try:
+                        header, payload = self._channel.open(payload)
+                    except ValueError:
+                        reason = "güvenli kayıt doğrulanamadı"
+                        break
+                elif header.get("type") == P.SECURE:
+                    reason = "güvensiz modda SECURE çerçevesi geçersiz"
+                    break
                 kind = header["type"]
                 if kind == P.ACK:
                     fut = self._acks.get(header.get("ref"))

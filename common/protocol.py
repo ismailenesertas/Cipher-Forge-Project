@@ -17,6 +17,9 @@ ACK = "ACK"                # sunucu -> istemci: {"ref": <mesaj id>, "delivered":
 TEXT = "TEXT"              # metin mesajı, yük = UTF-8 metin
 FILE_CHUNK = "FILE_CHUNK"  # dosya parçası: {"id", "name", "index", "total"}, yük = parça baytları
 ERROR = "ERROR"            # {"reason": ...}
+KEX_SERVER = "KEX_SERVER"  # secure handshake: server key-exchange payload
+KEX_CLIENT = "KEX_CLIENT"  # secure handshake: client key-exchange payload
+SECURE = "SECURE"          # authenticated encrypted envelope
 
 MODE_INSECURE = "insecure"
 MODE_SECURE = "secure"

@@ -1,7 +1,8 @@
-"""Komut satırı istemcisi (güvensiz mod).
+"""Komut satırı istemcisi.
 
 Kullanım:
     python client.py --host 192.168.1.20 --name ali
+    python client.py --host 192.168.1.20 --name ali --mode secure --kex KYBER
 Yazdığın satır metin olarak gider; PDF göndermek için:  /file yol/dosya.pdf
 Çıkış: /quit
 """
@@ -23,6 +24,9 @@ async def main():
     parser.add_argument("--port", type=int, default=P.DEFAULT_PORT)
     parser.add_argument("--name", required=True, help="istemci adı (iki istemcide farklı olmalı)")
     parser.add_argument("--out", default="downloads", help="gelen dosyaların klasörü")
+    parser.add_argument("--mode", choices=(P.MODE_INSECURE, P.MODE_SECURE), default=P.MODE_INSECURE)
+    parser.add_argument("--kex", choices=("RSA", "DH", "ECC", "KYBER"), default="RSA",
+                        help="güvenli mod anahtar değişim yöntemi")
     args = parser.parse_args()
 
     client = Client(
@@ -33,11 +37,14 @@ async def main():
         out_dir=args.out,
     )
     try:
-        await client.connect(args.host, args.port)
+        await client.connect(args.host, args.port, mode=args.mode, kex=args.kex)
     except (ClientError, OSError) as exc:
         print(f"Bağlanılamadı: {exc}")
         return
-    print("Bağlandı (güvensiz mod). Metin yaz, /file <yol> ile PDF gönder, /quit ile çık.")
+    if args.mode == P.MODE_SECURE:
+        print(f"Bağlandı (güvenli mod · {args.kex}). Metin yaz, /file <yol> ile PDF gönder, /quit ile çık.")
+    else:
+        print("Bağlandı (güvensiz mod). Metin yaz, /file <yol> ile PDF gönder, /quit ile çık.")
 
     loop = asyncio.get_running_loop()
     while True:
