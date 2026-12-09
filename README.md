@@ -5,6 +5,7 @@ Karadeniz Teknik Üniversitesi, Yazılım Mühendisliği, Kriptoloji dersi döne
 - **Güvensiz mod:** Veri şifresiz gider, Wireshark'ta okunur.
 - **Güvenli mod:** Veri AES-128 ile şifrelenir. Sunucu çözer, ekrana yazar (dosyaysa kaydeder) ve diğer istemciye onun anahtarıyla yeniden şifreleyip iletir.
 - **Anahtar dağıtımı:** RSA-2048, Diffie-Hellman-2048, ECDH (P-256) ve Kyber (ML-KEM-768) yalnızca AES anahtarını karşı tarafa güvenle ulaştırır; veriyi şifrelemez.
+- **Post-kuantum kriptografi:** Kyber (ML-KEM-768, NIST FIPS 203) projenin post-kuantum anahtar dağıtım yöntemidir. RSA, DH ve ECC kuantum bilgisayarda Shor algoritmasıyla kırılabilir. ML-KEM ise Module-LWE problemine dayanır ve bu saldırıya karşı dayanıklıdır.
 
 Kripto algoritmaları kütüphane kullanılmadan elle yazılır. Hazır kripto kütüphanesi yalnızca `Manual_AES` karşılaştırma betiğinde kullanılır. Ayrıntılı mimari, protokol ve takvim için: [DEVELOPMENT_PLAN.md](DEVELOPMENT_PLAN.md).
 
@@ -14,7 +15,7 @@ Kripto algoritmaları kütüphane kullanılmadan elle yazılır. Hazır kripto k
 | --- | --- |
 | Ağ protokolü, sunucu, komut satırı istemcisi (güvensiz mod, metin + PDF) | Hazır, test edildi |
 | SHA3-256/512, SHAKE128/256 (FIPS 202) | Hazır, NIST vektörleriyle test edildi |
-| ML-KEM-768 / Kyber (FIPS 203) | Hazır, NIST ACVP vektörleriyle test edildi |
+| ML-KEM-768 / Kyber (FIPS 203), **post-kuantum** | Hazır, NIST ACVP vektörleriyle test edildi |
 | Anahtar yöntemi arayüzü, benchmark betiği | Hazır, test edildi |
 | AES-128 (CBC + PKCS7), SHA-256, HMAC, HKDF, ECC P-256 | Geliştiriliyor |
 | RSA-2048 (OAEP), DH-2048 | Geliştiriliyor |

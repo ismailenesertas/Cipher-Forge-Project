@@ -20,6 +20,7 @@ Bu belge şunları sabitler: nasıl bir mimari kuracağımız, anahtar yöntemle
 | K7 | Güvenli modda **başlık da şifrelenir**: dosya adı ve mesaj tipi Wireshark'ta görünmez (bkz. §4). Böylece sunumda güvenli mod tamamen şifreli görünür. | Onaylandı |
 | K8 | Mod her istemcide **seçilebilir** ve sunumda iki mod da gösterilir. Sunucu yeniden başlatılmadan modlar arasında geçilebilir. Aynı anda bağlı iki istemcinin **aynı modda** olması zorunludur: farklı moddaki ikinci istemci açıklayıcı bir `ERROR` ile reddedilir. Böylece güvenli istemcinin mesajı hiçbir zaman açık iletilmez. | Öneri (sunum şartından türetildi) |
 | K9 | Rastgelelik için yalnızca `secrets` kullanılır. `random` modülü yasaktır. | Onaylandı |
+| K10 | **Post-kuantum kriptografi zorunludur (hocanın şartı).** Bu şart **ML-KEM-768 (Kyber, NIST FIPS 203)** ile karşılanır. Sunumda güvenli mod önce Kyber ile gösterilir. Raporda ayrı bir bölümde RSA, DH ve ECC'nin neden kuantum bilgisayara karşı güvensiz olduğu (Shor algoritması) ve ML-KEM'in hangi problemi kullandığı (Module-LWE) anlatılır. | Zorunlu, karşılandı |
 
 Ölçüm (30 Kasım): Elle yazılan square-and-multiply, yerleşik `pow` fonksiyonundan yaklaşık 1,3 kat yavaş (1024 bitte 3,7 ms, 2048 bitte 25 ms). K1 performans açısından risk oluşturmuyor.
 
@@ -99,7 +100,9 @@ Tüm tamsayılar big-endian ve **sabit uzunlukta** kodlanır; kısa olanlar sold
 - **Nokta doğrulama zorunludur:** önek `0x04` olmalı, koordinatlar `[0, p)` aralığında olmalı, nokta eğri denklemini sağlamalı ve sonsuzdaki nokta olmamalı.
 - Gizli skaler `[1, n−1]` aralığında seçilir. Ortak nokta sonsuzdaki noktaysa `ValueError` fırlatılır.
 
-**ML-KEM-768** ([İsmail]: `crypto/kex/kyber.py`)
+**ML-KEM-768: projenin zorunlu post-kuantum yöntemi (K10)** ([İsmail]: `crypto/kex/kyber.py`). Durum: tamamlandı, 80 NIST ACVP vektörü geçiyor.
+- Güvenliği Module-LWE problemine dayanır. Shor algoritması bu problemi çözemez; RSA, DH ve ECC ise kuantum bilgisayarda çözülebilir.
+- ML-KEM-768, NIST güvenlik kategorisi 3'tedir.
 - FIPS 203'e göre `k = 3`, `η1 = η2 = 2`, `du = 10`, `dv = 4`, `q = 3329`.
 - Hash fonksiyonları mevcut `crypto/sha3.py` modülünden alınır: G = SHA3-512, H = SHA3-256, J = SHAKE256, XOF = SHAKE128, PRF = SHAKE256.
 - NTT, örnekleme, sıkıştırma ve kodlama elle yazılır. Kapsülleme anahtarı için FIPS 203'teki girdi kontrolleri (modulus check) uygulanır.
@@ -169,7 +172,7 @@ Sunum için `server.py --verbose` seçeneği: güvenli modda her mesajın şifre
 1. Sunucu başlatılır, Wireshark `tcp.port == 5000` ile kayda başlar.
 2. **Güvensiz mod:** İki arayüz "Güvensiz" seçip bağlanır. Metin ve PDF gönderilir. Wireshark'ta metin ve `%PDF` açıkça görünür.
 3. Her iki istemci **Ayrıl** düğmesine basar. Uygulama ve sunucu kapatılmaz.
-4. **Güvenli mod:** İki arayüz "Güvenli" ve bir yöntem (ör. RSA) seçip bağlanır. Aynı metin ve PDF gönderilir. Wireshark'ta yalnızca `SECURE` zarfları görünür. Arayüzde yöntem, el sıkışma süresi ve anahtar parmak izi gösterilir.
+4. **Güvenli mod:** İki arayüz "Güvenli" ve **önce Kyber** yöntemini seçip bağlanır. Böylece zorunlu post-kuantum yöntem ilk gösterilen olur (K10). Aynı metin ve PDF gönderilir. Wireshark'ta yalnızca `SECURE` zarfları görünür. Arayüzde yöntem, el sıkışma süresi ve anahtar parmak izi gösterilir.
 5. İstenirse 3. ve 4. adımlar DH, ECC ve Kyber için tekrarlanır.
 
 ---
@@ -329,6 +332,9 @@ Raporda makine bilgisi (CPU, Python sürümü) de yer alır. RSA anahtar üretim
 3. **Yan kanal koruması yok.** Saf Python'da sabit süreli modüler aritmetik garanti edilemiyor. Bu kod eğitim amaçlıdır.
 4. **Güvensiz mod bilerek vardır:** Sunumda karşılaştırma yapmak içindir. Karışık mod sunucu tarafından engellenir (K8).
 5. Şifreli zarfın boyutu mesaj uzunluğunu yaklaşık olarak ele verir.
+6. **Post-kuantum kapsamı:** Kuantum dayanıklılığı yalnızca Kyber ile yapılan anahtar dağıtımı için geçerlidir. RSA, DH ve ECC karşılaştırma amacıyla vardır ve kuantum bilgisayara karşı güvenli değildir.
+   - Veri, ödev şartı gereği AES-128 ile şifrelenir. Grover algoritması AES-128'in kuantum güvenliğini yaklaşık 64 bite indirir. Bu yüzden oturumun toplam kuantum güvenliği, ML-KEM-768'in kategori 3 düzeyinin altındadır.
+   - Kimlik doğrulama yok (madde 1). Post-kuantum imza (ör. ML-DSA, FIPS 204) kapsam dışıdır.
 
 ---
 
