@@ -1,0 +1,5 @@
+method,runs,keygen_ms_mean,keygen_ms_std,keygen_ms_min,keygen_ms_max,exchange_ms_mean,exchange_ms_std,exchange_ms_min,exchange_ms_max,server_msg_bytes,client_msg_bytes,total_bytes
+RSA,10,1038.342,311.231,616.333,1666.505,25.525,0.442,24.854,26.173,260,256,516
+DH,10,2.737,0.215,2.545,3.313,11.388,0.32,11.112,12.16,256,256,512
+ECC,10,8.713,0.272,8.311,9.224,27.868,0.467,27.215,28.752,65,65,130
+KYBER,10,17.489,0.269,17.038,17.884,41.452,0.905,40.477,43.84,1184,1088,2272

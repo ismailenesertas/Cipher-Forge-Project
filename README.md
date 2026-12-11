@@ -12,15 +12,15 @@ Kripto algoritmaları kütüphane kullanılmadan elle yazılır. Hazır kripto k
 
 | Bileşen | Durum |
 | --- | --- |
-| Ağ protokolü, sunucu, komut satırı istemcisi (güvensiz mod, metin + PDF) | Hazır, test edildi |
+| Ağ protokolü, sunucu ve istemci (güvensiz/güvenli mod, metin + PDF) | Hazır, test edildi |
 | SHA3-256/512, SHAKE128/256 (FIPS 202) | Hazır, NIST vektörleriyle test edildi |
 | ML-KEM-768 / Kyber (FIPS 203) | Hazır, NIST ACVP vektörleriyle test edildi |
 | Anahtar yöntemi arayüzü, benchmark betiği | Hazır, test edildi |
-| AES-128 (CBC + PKCS7), SHA-256, HMAC, HKDF, ECC P-256 | Geliştiriliyor |
-| RSA-2048 (OAEP), DH-2048 | Geliştiriliyor |
-| Güvenli mod (el sıkışma, şifreli kanal) | AES, HMAC ve HKDF tamamlanınca |
-| customtkinter arayüzü | Geliştiriliyor |
-| Wireshark kayıtları, teknik rapor | Planlandı |
+| AES-128 (CBC + PKCS7), SHA-256, HMAC, HKDF | Hazır, FIPS/RFC vektörleriyle test edildi |
+| RSA-2048 (OAEP), DH-2048, ECDH P-256 | Hazır, anahtar değişim testleri geçiyor |
+| Güvenli mod (Encrypt-then-MAC, sıra denetimi, gizli başlık) | Hazır, dört yöntemle uçtan uca test edildi |
+| customtkinter arayüzü ve Manual AES karşılaştırması | Hazır; `pip install -r requirements.txt` gerekir |
+| Wireshark kayıtları, teknik rapor ve sunum | Son teslim hazırlığı |
 
 ## Grup Üyeleri
 
@@ -68,7 +68,24 @@ python client.py --host <SUNUCU_IP> --name ali
 
 İkinci istemci için `--name veli` ile ikinci bir terminal ya da bilgisayar kullanın. Yazdığınız satır metin olarak gider, `/file yol/dosya.pdf` ile PDF gönderilir (en fazla 50 MB), `/quit` ile çıkılır.
 
-Şu an istemci komut satırından ve yalnızca güvensiz modda çalışır. Arayüz hazır olduğunda sunucu IP ve portu girilecek, mod (güvensiz / güvenli) ve güvenli modda anahtar yöntemi (RSA, DH, ECC, Kyber) seçilerek bağlanılacaktır.
+Komut satırı istemcisinde mod ve anahtar yöntemi seçilebilir. Her iki istemci aynı iletişim modunda olmalıdır:
+
+```bash
+# İki ayrı terminalde güvensiz mod:
+python client.py --host <SUNUCU_IP> --name ali --mode insecure
+# python client.py --host <SUNUCU_IP> --name veli --mode insecure
+
+# İki ayrı terminalde güvenli mod (önce güvensiz istemcileri kapatın):
+# python client.py --host <SUNUCU_IP> --name ali --mode secure --kex ECC
+# python client.py --host <SUNUCU_IP> --name veli --mode secure --kex ECC
+```
+
+Güvenli kipte iki istemci için de `--mode secure` seçin. Anahtar yöntemi `RSA`, `DH`, `ECC` veya `KYBER` olabilir. Masaüstü arayüzü için:
+
+```bash
+cd Client
+python gui.py
+```
 
 ### Testler
 
@@ -92,10 +109,11 @@ Hazır olan her anahtar dağıtım yöntemi için 10 ölçüm yapar: anahtar ür
 Server/      Asyncio sunucu: mesajı yazar, dosyayı kaydeder, diğer istemciye iletir
 Client/      İstemci çekirdeği (client_core.py), komut satırı istemcisi (client.py); arayüz (planlandı)
 common/      Ortak ağ protokolü (protocol.py)
-crypto/      Elle yazılmış algoritmalar: sha3.py; kex/ altında base.py (anahtar yöntemi arayüzü) ve kyber.py
+crypto/      Elle yazılmış AES, SHA-256, HMAC, HKDF, sayı teorisi ve SHA3 algoritmaları
+             kex/ altında RSA-OAEP, DH, ECDH P-256 ve ML-KEM-768
 benchmark/   Anahtar dağıtım yöntemleri ölçüm betiği
 tests/       Birim ve uçtan uca testler; vectors/ altında resmi test vektörleri
-Manual_AES/  Manuel AES ve kütüphaneli karşılaştırma betiği (planlandı)
+Manual_AES/  Manuel AES'i PyCryptodome ile karşılaştıran betik
 captures/    Wireshark .pcapng kayıtları (planlandı)
 ```
 
