@@ -25,8 +25,8 @@ async def main():
     parser.add_argument("--name", required=True, help="istemci adı (iki istemcide farklı olmalı)")
     parser.add_argument("--out", default="downloads", help="gelen dosyaların klasörü")
     parser.add_argument("--mode", choices=(P.MODE_INSECURE, P.MODE_SECURE), default=P.MODE_INSECURE)
-    parser.add_argument("--kex", choices=("RSA", "DH", "ECC", "KYBER"), default="RSA",
-                        help="güvenli mod anahtar değişim yöntemi")
+    parser.add_argument("--kex", choices=("RSA", "DH", "ECC", "KYBER"), default="KYBER",
+                        help="güvenli mod anahtar değişim yöntemi (varsayılan: post-kuantum KYBER)")
     args = parser.parse_args()
 
     client = Client(
