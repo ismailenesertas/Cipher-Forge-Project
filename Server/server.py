@@ -12,6 +12,8 @@ import sys
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 
 from common import protocol as P  # noqa: E402
+from crypto.kex import base as kex_base  # noqa: E402
+from crypto import kex as kex_package  # noqa: E402
 
 MAX_CLIENTS = 2
 
@@ -21,6 +23,9 @@ class Server:
         self.out_dir = out_dir
         self.log = log
         self.clients = {}    # ad -> writer
+        self.channels = {}   # ad -> SecureChannel (secure mode only)
+        self.client_modes = {}
+        self.mode = None
         self.transfers = {}  # (gönderen, aktarım id) -> {"name", "chunks": {index: bayt}, "total"}
         self._server = None
 
@@ -45,6 +50,15 @@ class Server:
                 return
             while True:
                 header, payload = await P.read_frame(reader)
+                if self.client_modes[name] == P.MODE_SECURE:
+                    if header.get("type") != P.SECURE:
+                        raise P.ProtocolError("güvenli modda SECURE çerçevesi gerekli")
+                    try:
+                        header, payload = self.channels[name].open(payload)
+                    except ValueError as exc:
+                        raise P.ProtocolError("güvenli kayıt doğrulanamadı") from exc
+                elif header.get("type") == P.SECURE:
+                    raise P.ProtocolError("güvensiz modda SECURE çerçevesi geçersiz")
                 await self._dispatch(name, header, payload, writer)
         except (asyncio.IncompleteReadError, ConnectionError):
             pass
@@ -54,6 +68,10 @@ class Server:
         finally:
             if name is not None and self.clients.get(name) is writer:
                 del self.clients[name]
+                self.channels.pop(name, None)
+                self.client_modes.pop(name, None)
+                if not self.clients:
+                    self.mode = None
                 self._drop_transfers(name)
                 self.log(f"[-] {name} ayrıldı")
             writer.close()
@@ -68,16 +86,54 @@ class Server:
         if header["type"] != P.HELLO or not isinstance(name, str) or not name:
             await self._send_quiet(writer, {"type": P.ERROR, "reason": "ilk mesaj HELLO olmalı"})
             return None
-        if header.get("mode") != P.MODE_INSECURE:
-            await self._send_quiet(writer, {"type": P.ERROR, "reason": "bu sürüm yalnızca güvensiz modu destekler"})
+        mode = header.get("mode", P.MODE_INSECURE)
+        if mode not in (P.MODE_INSECURE, P.MODE_SECURE):
+            await self._send_quiet(writer, {"type": P.ERROR, "reason": "geçersiz iletişim modu"})
+            return None
+        if self.mode is not None and self.mode != mode:
+            await self._send_quiet(writer, {"type": P.ERROR, "reason": "bağlı istemciler aynı modda olmalı"})
             return None
         if name in self.clients or len(self.clients) >= MAX_CLIENTS:
             await self._send_quiet(writer, {"type": P.ERROR, "reason": "ad kullanımda ya da sunucu dolu"})
             return None
         self.clients[name] = writer
-        self.log(f"[+] {name} bağlandı ({P.MODE_INSECURE} mod)")
-        await P.write_frame(writer, {"type": P.ACK, "ref": "hello", "delivered": True})
+        self.client_modes[name] = mode
+        self.mode = mode
+        if mode == P.MODE_SECURE:
+            method = header.get("kex")
+            try:
+                kex_package.load_methods()
+                exchange = kex_base.create(method)
+                server_msg = exchange.server_start()
+                await P.write_frame(writer, {"type": P.KEX_SERVER}, server_msg)
+                client_header, client_msg = await P.read_frame(reader)
+                if client_header.get("type") != P.KEX_CLIENT:
+                    raise ValueError("KEX_CLIENT bekleniyordu")
+                shared_key = exchange.server_finish(client_msg)
+                from crypto.sha256 import sha256
+                from common.secure_channel import SecureChannel
+                transcript = sha256(method.encode("ascii") + server_msg + client_msg)
+                channel = SecureChannel(shared_key, transcript, "server")
+                self.channels[name] = channel
+                await P.write_frame(writer, {"type": P.SECURE}, channel.seal(
+                    {"type": P.ACK, "ref": "hello", "delivered": True}))
+            except Exception:
+                self.clients.pop(name, None)
+                self.channels.pop(name, None)
+                self.client_modes.pop(name, None)
+                self.mode = next(iter(self.client_modes.values()), None)
+                await self._send_quiet(writer, {"type": P.ERROR, "reason": "güvenli el sıkışma başarısız"})
+                return None
+        else:
+            await P.write_frame(writer, {"type": P.ACK, "ref": "hello", "delivered": True})
+        self.log(f"[+] {name} bağlandı ({mode} mod)")
         return name
+
+    async def _write_client_frame(self, name, writer, header, payload=b""):
+        if self.client_modes.get(name) == P.MODE_SECURE:
+            await P.write_frame(writer, {"type": P.SECURE}, self.channels[name].seal(header, payload))
+        else:
+            await P.write_frame(writer, header, payload)
 
     @staticmethod
     async def _send_quiet(writer, header):
@@ -98,7 +154,7 @@ class Server:
             delivered = await self._forward(sender, header, payload)
         else:
             raise P.ProtocolError(f"bilinmeyen mesaj tipi: {kind}")
-        await P.write_frame(writer, {"type": P.ACK, "ref": msg_id, "delivered": delivered})
+        await self._write_client_frame(sender, writer, {"type": P.ACK, "ref": msg_id, "delivered": delivered})
 
     async def _forward(self, sender, header, payload):
         for name, peer in self.clients.items():
@@ -106,7 +162,7 @@ class Server:
                 out = dict(header)
                 out["from"] = sender
                 try:
-                    await P.write_frame(peer, out, payload)
+                    await self._write_client_frame(name, peer, out, payload)
                     return True
                 except ConnectionError:
                     return False

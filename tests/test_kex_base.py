@@ -43,7 +43,7 @@ class KexBaseTests(unittest.TestCase):
     def test_load_methods(self):
         from crypto import kex
         loaded = kex.load_methods()
-        self.assertIn("KYBER", loaded)
+        self.assertEqual(set(loaded), {"RSA", "DH", "ECC", "KYBER"})
         self.assertTrue(set(loaded) <= set(kex.MODULES))
         self.assertNotIn("DUMMY", loaded)
 
