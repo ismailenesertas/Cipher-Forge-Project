@@ -1,7 +1,11 @@
 """Cipher Forge sunucusu (asyncio).
 
 İstemciler birbirine bağlanmaz; her mesaj önce buraya gelir, sunucu ekrana yazar
-(dosyaysa kaydeder) ve diğer istemciye iletir. Şu an yalnızca güvensiz mod vardır.
+(dosyaysa kaydeder) ve diğer istemciye iletir. Güvenli modda gönderenin anahtarıyla
+çözer ve alıcının anahtarıyla yeniden şifreler.
+
+Bir istemci el sıkışma sürerken yalnızca yer ayırır (client_modes); mesaj iletimine açık
+olan clients sözlüğüne el sıkışma tamamlanınca girer.
 """
 
 import argparse
@@ -22,9 +26,9 @@ class Server:
     def __init__(self, out_dir="received", log=print):
         self.out_dir = out_dir
         self.log = log
-        self.clients = {}    # ad -> writer
+        self.clients = {}    # ad -> writer (yalnızca el sıkışması tamamlanmış istemciler)
         self.channels = {}   # ad -> SecureChannel (secure mode only)
-        self.client_modes = {}
+        self.client_modes = {}  # ad -> mod; el sıkışması süren istemcilerin yer ayırması dahil
         self.mode = None
         self.transfers = {}  # (gönderen, aktarım id) -> {"name", "chunks": {index: bayt}, "total"}
         self._server = None
@@ -93,10 +97,10 @@ class Server:
         if self.mode is not None and self.mode != mode:
             await self._send_quiet(writer, {"type": P.ERROR, "reason": "bağlı istemciler aynı modda olmalı"})
             return None
-        if name in self.clients or len(self.clients) >= MAX_CLIENTS:
+        if name in self.client_modes or len(self.client_modes) >= MAX_CLIENTS:
             await self._send_quiet(writer, {"type": P.ERROR, "reason": "ad kullanımda ya da sunucu dolu"})
             return None
-        self.clients[name] = writer
+        # Yer ayır: el sıkışma bitene kadar mesaj iletimine (clients) dahil edilmez.
         self.client_modes[name] = mode
         self.mode = mode
         if mode == P.MODE_SECURE:
@@ -104,12 +108,13 @@ class Server:
             try:
                 kex_package.load_methods()
                 exchange = kex_base.create(method)
-                server_msg = exchange.server_start()
+                # Anahtar üretimi (RSA'da ~1 sn) olay döngüsünü dondurmasın diye ayrı iş parçacığında.
+                server_msg = await asyncio.to_thread(exchange.server_start)
                 await P.write_frame(writer, {"type": P.KEX_SERVER}, server_msg)
-                client_header, client_msg = await P.read_frame(reader)
+                client_header, client_msg = await asyncio.wait_for(P.read_frame(reader), P.HANDSHAKE_TIMEOUT)
                 if client_header.get("type") != P.KEX_CLIENT:
                     raise ValueError("KEX_CLIENT bekleniyordu")
-                shared_key = exchange.server_finish(client_msg)
+                shared_key = await asyncio.to_thread(exchange.server_finish, client_msg)
                 from crypto.sha256 import sha256
                 from common.secure_channel import SecureChannel
                 transcript = sha256(method.encode("ascii") + server_msg + client_msg)
@@ -117,15 +122,22 @@ class Server:
                 self.channels[name] = channel
                 await P.write_frame(writer, {"type": P.SECURE}, channel.seal(
                     {"type": P.ACK, "ref": "hello", "delivered": True}))
-            except Exception:
-                self.clients.pop(name, None)
+            except Exception as exc:
                 self.channels.pop(name, None)
                 self.client_modes.pop(name, None)
                 self.mode = next(iter(self.client_modes.values()), None)
-                await self._send_quiet(writer, {"type": P.ERROR, "reason": "güvenli el sıkışma başarısız"})
+                reason = "el sıkışma zaman aşımı" if isinstance(exc, asyncio.TimeoutError) else "güvenli el sıkışma başarısız"
+                self.log(f"[!] {name}: {reason} ({type(exc).__name__})")
+                await self._send_quiet(writer, {"type": P.ERROR, "reason": reason})
                 return None
         else:
-            await P.write_frame(writer, {"type": P.ACK, "ref": "hello", "delivered": True})
+            try:
+                await P.write_frame(writer, {"type": P.ACK, "ref": "hello", "delivered": True})
+            except BaseException:
+                self.client_modes.pop(name, None)       # ayrılan yeri geri ver
+                self.mode = next(iter(self.client_modes.values()), None)
+                raise
+        self.clients[name] = writer
         self.log(f"[+] {name} bağlandı ({mode} mod)")
         return name
 

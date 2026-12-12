@@ -29,6 +29,7 @@ CHUNK_SIZE = 64 * 1024         # dosya parça boyutu (bir parçanın üst sını
 MAX_FILE_SIZE = 50 * 1024 * 1024   # aktarılabilecek en büyük dosya
 MAX_ACTIVE_TRANSFERS = 4       # bir istemcinin aynı anda yarım bırakabileceği aktarım sayısı
 DEFAULT_PORT = 5000
+HANDSHAKE_TIMEOUT = 30         # saniye: güvenli el sıkışmada istemci yanıtı için üst sınır
 
 
 class ProtocolError(Exception):
