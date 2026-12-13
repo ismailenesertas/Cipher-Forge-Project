@@ -5,6 +5,8 @@ import json
 import os
 import sys
 import unittest
+from collections import Counter
+from copy import deepcopy
 from pathlib import Path
 from unittest.mock import call, patch
 
@@ -12,6 +14,102 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."
 
 from crypto.kex import base  # noqa: E402
 from crypto.kex import rsa  # noqa: E402
+
+
+WYCHEPROOF_VECTOR_PATH = (
+    Path(__file__).parent / "vectors" / "rsa_oaep_2048_sha256_mgf1sha256_test.json"
+)
+
+
+def validate_wycheproof_vectors(vectors):
+    declared_count = vectors.get("numberOfTests")
+    if type(declared_count) is not int or declared_count <= 0:
+        raise ValueError("numberOfTests must be a positive integer")
+
+    groups = vectors.get("testGroups")
+    if not isinstance(groups, list) or not groups:
+        raise ValueError("testGroups must be a non-empty list")
+
+    required_fields = {"tcId", "comment", "flags", "ct", "msg", "label", "result"}
+    seen_ids = set()
+    result_counts = Counter()
+    for group_index, group in enumerate(groups, start=1):
+        cases = group.get("tests")
+        if not isinstance(cases, list) or not cases:
+            raise ValueError(f"group {group_index}: tests must be a non-empty list")
+
+        for case_index, case in enumerate(cases, start=1):
+            location = f"group {group_index}, case {case_index}"
+            missing_fields = required_fields.difference(case)
+            if missing_fields:
+                raise ValueError(f"{location}: missing fields {', '.join(sorted(missing_fields))}")
+
+            tc_id = case["tcId"]
+            if type(tc_id) is not int:
+                raise ValueError(f"{location}: tcId must be an integer")
+            if tc_id in seen_ids:
+                raise ValueError(f"duplicate tcId {tc_id}")
+            seen_ids.add(tc_id)
+
+            result = case["result"]
+            if result not in ("valid", "invalid"):
+                raise ValueError(f"tcId {tc_id}: unexpected result {result!r}")
+            result_counts[result] += 1
+
+    if len(seen_ids) != declared_count:
+        raise ValueError(f"numberOfTests is {declared_count}, found {len(seen_ids)} cases")
+    if result_counts != {"valid": 18, "invalid": 19}:
+        raise ValueError(f"expected 18 valid and 19 invalid cases, got {dict(result_counts)}")
+
+
+class WycheproofDatasetTests(unittest.TestCase):
+    def test_rejects_malformed_wycheproof_datasets(self):
+        original = json.loads(WYCHEPROOF_VECTOR_PATH.read_text(encoding="utf-8"))
+        cases = (
+            ("empty groups", r"testGroups must be a non-empty list"),
+            ("empty group", r"group 1: tests must be a non-empty list"),
+            ("zero count", r"numberOfTests must be a positive integer"),
+            ("invalid count", r"numberOfTests must be a positive integer"),
+            ("count mismatch", r"numberOfTests is 36, found 37 cases"),
+            ("duplicate id across groups", r"duplicate tcId 1"),
+            ("missing label", r"missing fields label"),
+            ("missing ciphertext", r"missing fields ct"),
+            ("unknown result", r"tcId 1: unexpected result 'unknown'"),
+            ("acceptable result", r"tcId 1: unexpected result 'acceptable'"),
+            ("wrong distribution", r"expected 18 valid and 19 invalid cases"),
+        )
+        for name, error in cases:
+            with self.subTest(case=name):
+                dataset = deepcopy(original)
+                groups = dataset["testGroups"]
+                vectors = groups[0]["tests"]
+                first = vectors[0]
+
+                if name == "empty groups":
+                    groups.clear()
+                elif name == "empty group":
+                    vectors.clear()
+                elif name == "zero count":
+                    dataset["numberOfTests"] = 0
+                elif name == "invalid count":
+                    dataset["numberOfTests"] = True
+                elif name == "count mismatch":
+                    dataset["numberOfTests"] = 36
+                elif name == "duplicate id across groups":
+                    groups.append({**groups[0], "tests": [first]})
+                elif name == "missing label":
+                    del first["label"]
+                elif name == "missing ciphertext":
+                    del first["ct"]
+                elif name == "unknown result":
+                    first["result"] = "unknown"
+                elif name == "acceptable result":
+                    first["result"] = "acceptable"
+                else:
+                    first["result"] = "invalid"
+
+                with self.assertRaisesRegex(ValueError, error):
+                    validate_wycheproof_vectors(dataset)
 
 
 class Mgf1Tests(unittest.TestCase):
@@ -132,9 +230,11 @@ class RsaOaepTests(unittest.TestCase):
                     rsa.oaep_decrypt(self.n, component, ciphertext)
 
     def test_wycheproof_rsa_oaep_sha256_vectors(self):
-        # Source: C2SP/wycheproof testvectors_v1, RSAES-OAEP SHA-256/MGF1-SHA-256.
-        vector_path = Path(__file__).parent / "vectors" / "rsa_oaep_2048_sha256_mgf1sha256_test.json"
-        vectors = json.loads(vector_path.read_text(encoding="utf-8"))
+        # C2SP/wycheproof (Apache License 2.0), commit e0df04e0c033f2d25c5051dd06230336c7822358
+        # https://raw.githubusercontent.com/C2SP/wycheproof/e0df04e0c033f2d25c5051dd06230336c7822358/testvectors_v1/rsa_oaep_2048_sha256_mgf1sha256_test.json
+        # If the pinned dataset changes, review the expected total and result counts.
+        vectors = json.loads(WYCHEPROOF_VECTOR_PATH.read_text(encoding="utf-8"))
+        validate_wycheproof_vectors(vectors)
         checked = 0
         for group in vectors["testGroups"]:
             private_key = group["privateKey"]
@@ -142,13 +242,13 @@ class RsaOaepTests(unittest.TestCase):
             d = int(private_key["privateExponent"], 16)
             for case in group["tests"]:
                 ciphertext = bytes.fromhex(case["ct"])
-                label = bytes.fromhex(case.get("label", ""))
+                label = bytes.fromhex(case["label"])
                 with self.subTest(tc_id=case["tcId"], result=case["result"]):
                     if case["result"] == "valid":
                         self.assertEqual(rsa.oaep_decrypt(n, d, ciphertext, label),
                                          bytes.fromhex(case["msg"]))
-                    else:
-                        with self.assertRaisesRegex(ValueError, "^decryption error$"):
+                    elif case["result"] == "invalid":
+                        with self.assertRaisesRegex(ValueError, r"\Adecryption error\Z"):
                             rsa.oaep_decrypt(n, d, ciphertext, label)
                 checked += 1
         self.assertEqual(checked, vectors["numberOfTests"])
