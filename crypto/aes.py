@@ -1,4 +1,10 @@
-"""Manual AES-128 block cipher and CBC mode with PKCS#7 padding."""
+"""Manual AES-128 block cipher and CBC mode with PKCS#7 padding.
+
+Round keys are cached per key, and CBC reuses one expanded schedule for the
+whole message. MixColumns uses precomputed GF(2^8) multiplication tables.
+"""
+
+from functools import lru_cache
 
 _SBOX = (
     0x63,0x7c,0x77,0x7b,0xf2,0x6b,0x6f,0xc5,0x30,0x01,0x67,0x2b,0xfe,0xd7,0xab,0x76,
@@ -39,6 +45,16 @@ def _mul(a: int, b: int) -> int:
     return result
 
 
+# MixColumns only uses these six field multipliers. Build each 256-entry table
+# once at module load; block processing then needs table lookups and XORs.
+_MUL2 = tuple(_mul(value, 2) for value in range(256))
+_MUL3 = tuple(_mul(value, 3) for value in range(256))
+_MUL9 = tuple(_mul(value, 9) for value in range(256))
+_MUL11 = tuple(_mul(value, 11) for value in range(256))
+_MUL13 = tuple(_mul(value, 13) for value in range(256))
+_MUL14 = tuple(_mul(value, 14) for value in range(256))
+
+
 def _check_key_block(key: bytes, block: bytes) -> None:
     if not isinstance(key, bytes) or len(key) != 16:
         raise ValueError("AES-128 key must be exactly 16 bytes")
@@ -46,6 +62,7 @@ def _check_key_block(key: bytes, block: bytes) -> None:
         raise ValueError("AES block must be exactly 16 bytes")
 
 
+@lru_cache(maxsize=128)
 def _expand_key(key: bytes) -> bytes:
     words = list(key)
     generated = 16
@@ -91,25 +108,23 @@ def _mix_columns(state: list[int]) -> None:
     for col in range(4):
         i = 4 * col
         a0, a1, a2, a3 = state[i:i + 4]
-        state[i] = _mul(a0, 2) ^ _mul(a1, 3) ^ a2 ^ a3
-        state[i + 1] = a0 ^ _mul(a1, 2) ^ _mul(a2, 3) ^ a3
-        state[i + 2] = a0 ^ a1 ^ _mul(a2, 2) ^ _mul(a3, 3)
-        state[i + 3] = _mul(a0, 3) ^ a1 ^ a2 ^ _mul(a3, 2)
+        state[i] = _MUL2[a0] ^ _MUL3[a1] ^ a2 ^ a3
+        state[i + 1] = a0 ^ _MUL2[a1] ^ _MUL3[a2] ^ a3
+        state[i + 2] = a0 ^ a1 ^ _MUL2[a2] ^ _MUL3[a3]
+        state[i + 3] = _MUL3[a0] ^ a1 ^ a2 ^ _MUL2[a3]
 
 
 def _inv_mix_columns(state: list[int]) -> None:
     for col in range(4):
         i = 4 * col
         a0, a1, a2, a3 = state[i:i + 4]
-        state[i] = _mul(a0, 14) ^ _mul(a1, 11) ^ _mul(a2, 13) ^ _mul(a3, 9)
-        state[i + 1] = _mul(a0, 9) ^ _mul(a1, 14) ^ _mul(a2, 11) ^ _mul(a3, 13)
-        state[i + 2] = _mul(a0, 13) ^ _mul(a1, 9) ^ _mul(a2, 14) ^ _mul(a3, 11)
-        state[i + 3] = _mul(a0, 11) ^ _mul(a1, 13) ^ _mul(a2, 9) ^ _mul(a3, 14)
+        state[i] = _MUL14[a0] ^ _MUL11[a1] ^ _MUL13[a2] ^ _MUL9[a3]
+        state[i + 1] = _MUL9[a0] ^ _MUL14[a1] ^ _MUL11[a2] ^ _MUL13[a3]
+        state[i + 2] = _MUL13[a0] ^ _MUL9[a1] ^ _MUL14[a2] ^ _MUL11[a3]
+        state[i + 3] = _MUL11[a0] ^ _MUL13[a1] ^ _MUL9[a2] ^ _MUL14[a3]
 
 
-def encrypt_block(key16: bytes, block16: bytes) -> bytes:
-    _check_key_block(key16, block16)
-    round_keys = _expand_key(key16)
+def _encrypt_block_with_schedule(round_keys: bytes, block16: bytes) -> bytes:
     state = list(block16)
     _add_round_key(state, round_keys[:16])
     for rnd in range(1, 10):
@@ -123,9 +138,12 @@ def encrypt_block(key16: bytes, block16: bytes) -> bytes:
     return bytes(state)
 
 
-def decrypt_block(key16: bytes, block16: bytes) -> bytes:
+def encrypt_block(key16: bytes, block16: bytes) -> bytes:
     _check_key_block(key16, block16)
-    round_keys = _expand_key(key16)
+    return _encrypt_block_with_schedule(_expand_key(key16), block16)
+
+
+def _decrypt_block_with_schedule(round_keys: bytes, block16: bytes) -> bytes:
     state = list(block16)
     _add_round_key(state, round_keys[160:176])
     for rnd in range(9, 0, -1):
@@ -137,6 +155,11 @@ def decrypt_block(key16: bytes, block16: bytes) -> bytes:
     _sub_bytes(state, _INV_SBOX)
     _add_round_key(state, round_keys[:16])
     return bytes(state)
+
+
+def decrypt_block(key16: bytes, block16: bytes) -> bytes:
+    _check_key_block(key16, block16)
+    return _decrypt_block_with_schedule(_expand_key(key16), block16)
 
 
 def pkcs7_pad(data: bytes, block: int = 16) -> bytes:
@@ -169,9 +192,10 @@ def cbc_encrypt(key: bytes, iv: bytes, plaintext: bytes) -> bytes:
     padded = pkcs7_pad(plaintext)
     output = bytearray()
     previous = iv
+    round_keys = _expand_key(key)
     for offset in range(0, len(padded), 16):
         block = bytes(a ^ b for a, b in zip(padded[offset:offset + 16], previous))
-        previous = encrypt_block(key, block)
+        previous = _encrypt_block_with_schedule(round_keys, block)
         output.extend(previous)
     return bytes(output)
 
@@ -185,9 +209,10 @@ def cbc_decrypt(key: bytes, iv: bytes, ciphertext: bytes) -> bytes:
         raise ValueError("CBC ciphertext must be a non-empty multiple of 16 bytes")
     output = bytearray()
     previous = iv
+    round_keys = _expand_key(key)
     for offset in range(0, len(ciphertext), 16):
         block = ciphertext[offset:offset + 16]
-        decrypted = decrypt_block(key, block)
+        decrypted = _decrypt_block_with_schedule(round_keys, block)
         output.extend(a ^ b for a, b in zip(decrypted, previous))
         previous = block
     return pkcs7_unpad(bytes(output))
