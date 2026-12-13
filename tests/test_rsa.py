@@ -6,7 +6,7 @@ import os
 import sys
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import call, patch
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 
@@ -159,14 +159,162 @@ class RsaOaepTests(unittest.TestCase):
         self.assertEqual(len(self.n.to_bytes(256, "big")), 256)
 
     def test_key_exchange_contract(self):
-        with patch("crypto.kex.rsa.generate_keypair", return_value=(self.n, self.e, self.d)):
-            server = rsa.RSAKeyExchange()
-            client = rsa.RSAKeyExchange()
+        with self._mock_keypair():
+            server = base.create("RSA")
+            client = base.create("RSA")
+            self.assertIsNot(server, client)
+            self.assertIsInstance(server, rsa.RSAKeyExchange)
+            self.assertIsInstance(client, rsa.RSAKeyExchange)
             server_msg = server.server_start()
+            self.assertIsInstance(server_msg, bytes)
+            self.assertEqual(len(server_msg), 260)
+            modulus = int.from_bytes(server_msg[:256], "big")
+            exponent = int.from_bytes(server_msg[256:], "big")
+            self.assertEqual(modulus, self.n)
+            self.assertEqual(modulus.bit_length(), 2048)
+            self.assertEqual(exponent, 65537)
             client_msg, client_key = client.client_respond(server_msg)
+            self.assertIsInstance(client_msg, bytes)
+            self.assertEqual(len(client_msg), 256)
+            self.assertEqual(len(server_msg) + len(client_msg), 516)
+            self.assertIsInstance(client_key, bytes)
             self.assertEqual(server.server_finish(client_msg), client_key)
+            self.assertEqual(len(client_key), 16)
             self.assertEqual(len(client_key), base.AES_KEY_LEN)
             self.assertIn("RSA", base.REGISTRY)
+            self.assertIs(base.REGISTRY["RSA"], rsa.RSAKeyExchange)
+            self.assertIsNone(server._private_key)
+
+    def _mock_keypair(self):
+        return patch("crypto.kex.rsa.generate_keypair", return_value=(self.n, self.e, self.d))
+
+    def test_server_finish_requires_start(self):
+        with self.assertRaisesRegex(ValueError, "server_start must be called"):
+            rsa.RSAKeyExchange().server_finish(bytes(256))
+
+    def test_server_start_rejects_second_start_before_finish(self):
+        server = rsa.RSAKeyExchange()
+        with self._mock_keypair() as generate:
+            server.server_start()
+            with self.assertRaisesRegex(ValueError, "single-use"):
+                server.server_start()
+            generate.assert_called_once_with()
+
+    def test_server_finish_rejects_second_finish_after_success(self):
+        server = rsa.RSAKeyExchange()
+        with self._mock_keypair():
+            server_msg = server.server_start()
+        client_msg, _ = rsa.RSAKeyExchange().client_respond(server_msg)
+        server.server_finish(client_msg)
+        with self.assertRaises(ValueError):
+            server.server_finish(client_msg)
+
+    def test_server_start_rejects_restart_after_success(self):
+        server = rsa.RSAKeyExchange()
+        with self._mock_keypair() as generate:
+            server_msg = server.server_start()
+            client_msg, _ = rsa.RSAKeyExchange().client_respond(server_msg)
+            server.server_finish(client_msg)
+            with self.assertRaisesRegex(ValueError, "single-use"):
+                server.server_start()
+            generate.assert_called_once_with()
+
+    def test_server_finish_rejects_second_finish_after_failure(self):
+        server = rsa.RSAKeyExchange()
+        with self._mock_keypair():
+            server.server_start()
+        with self.assertRaisesRegex(ValueError, r"\Adecryption error\Z"):
+            server.server_finish(b"")
+        with self.assertRaisesRegex(ValueError, "server_start must be called"):
+            server.server_finish(b"")
+
+    def test_server_start_rejects_restart_after_failure(self):
+        server = rsa.RSAKeyExchange()
+        with self._mock_keypair() as generate:
+            server.server_start()
+            with self.assertRaisesRegex(ValueError, r"\Adecryption error\Z"):
+                server.server_finish(b"")
+            with self.assertRaisesRegex(ValueError, "single-use"):
+                server.server_start()
+            generate.assert_called_once_with()
+
+    def test_client_respond_rejects_second_response_after_success(self):
+        with self._mock_keypair():
+            server_msg = rsa.RSAKeyExchange().server_start()
+        client = rsa.RSAKeyExchange()
+        client.client_respond(server_msg)
+        with self.assertRaisesRegex(ValueError, "single-use"):
+            client.client_respond(server_msg)
+
+    def test_independent_sessions_request_their_own_aes_keys_and_seeds(self):
+        aes_keys = (b"A" * 16, b"B" * 16)
+        seeds = (b"S" * 32, b"T" * 32)
+        with self._mock_keypair() as generate, patch(
+            "crypto.kex.rsa.secrets.token_bytes",
+            side_effect=(aes_keys[0], seeds[0], aes_keys[1], seeds[1]),
+        ) as token_bytes:
+            for aes_key, seed in zip(aes_keys, seeds):
+                server = base.create("RSA")
+                client = base.create("RSA")
+                server_msg = server.server_start()
+                ciphertext, client_key = client.client_respond(server_msg)
+                self.assertEqual(client_key, aes_key)
+                self.assertEqual(ciphertext, rsa.oaep_encrypt(self.n, self.e, aes_key, seed))
+                self.assertEqual(server.server_finish(ciphertext), aes_key)
+        self.assertEqual(generate.call_args_list, [call(), call()])
+        self.assertEqual(token_bytes.call_args_list, [call(base.AES_KEY_LEN), call(32)] * 2)
+
+    def test_client_respond_rejects_invalid_server_messages_before_encrypting(self):
+        modulus = self.n.to_bytes(256, "big")
+        exponent = self.e.to_bytes(4, "big")
+        server_msg = modulus + exponent
+        invalid_messages = {
+            "empty": b"",
+            "short": server_msg[:-1],
+            "long": server_msg + b"\0",
+            "non-bytes": bytearray(server_msg),
+            "small modulus": (self.n >> 1).to_bytes(256, "big") + exponent,
+            "invalid exponent": modulus + (3).to_bytes(4, "big"),
+        }
+        with patch("crypto.kex.rsa.secrets.token_bytes") as token_bytes, patch(
+            "crypto.kex.rsa.oaep_encrypt"
+        ) as encrypt:
+            for case, message in invalid_messages.items():
+                with self.subTest(case=case):
+                    with self.assertRaises(ValueError):
+                        rsa.RSAKeyExchange().client_respond(message)
+            token_bytes.assert_not_called()
+            encrypt.assert_not_called()
+
+    def _assert_invalid_finish_consumes_server(self, ciphertext):
+        server = rsa.RSAKeyExchange()
+        with self._mock_keypair() as generate:
+            server.server_start()
+            with self.assertRaisesRegex(ValueError, r"\Adecryption error\Z"):
+                server.server_finish(ciphertext)
+            self.assertIsNone(server._private_key)
+            with self.assertRaisesRegex(ValueError, "single-use"):
+                server.server_start()
+            generate.assert_called_once_with()
+            with self.assertRaisesRegex(ValueError, "server_start must be called"):
+                server.server_finish(ciphertext)
+
+    def test_server_finish_rejects_invalid_ciphertexts_and_cleans_up(self):
+        invalid_ciphertexts = {
+            "empty": b"",
+            "short": bytes(255),
+            "long": bytes(257),
+            "non-bytes": bytearray(256),
+            "invalid OAEP": bytes(256),
+        }
+        for case, ciphertext in invalid_ciphertexts.items():
+            with self.subTest(case=case):
+                self._assert_invalid_finish_consumes_server(ciphertext)
+
+    def test_server_finish_rejects_valid_oaep_with_wrong_key_length(self):
+        ciphertext = rsa.oaep_encrypt(self.n, self.e, b"K" * 15, b"S" * 32)
+        self._assert_invalid_finish_consumes_server(ciphertext)
+
 
 if __name__ == "__main__":
     unittest.main()

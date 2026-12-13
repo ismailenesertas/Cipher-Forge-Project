@@ -142,14 +142,17 @@ class RSAKeyExchange(base.KeyExchange):
 
     def __init__(self):
         self._private_key = None
+        self._server_started = False
         self._client_used = False
 
     def server_start(self) -> bytes:
-        if self._private_key is not None:
+        if self._server_started:
             raise ValueError("key-exchange object is single-use")
         n, e, d = generate_keypair()
+        server_msg = n.to_bytes(MODULUS_BYTES, "big") + e.to_bytes(4, "big")
         self._private_key = (n, d)
-        return n.to_bytes(MODULUS_BYTES, "big") + e.to_bytes(4, "big")
+        self._server_started = True
+        return server_msg
 
     def client_respond(self, server_msg: bytes) -> tuple[bytes, bytes]:
         if self._client_used:
