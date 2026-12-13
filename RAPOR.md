@@ -31,7 +31,20 @@ Son doğrulamada `python -m unittest discover -s tests` **92 testte başarılı*
 
 Manuel AES sonucu, PyCryptodome **3.24.1** ile karşılaştırıldı: şifreli metinler eşleşti ve çözme turu özgün metni verdi. Arayüz ayrıca gizli pencere oluşturma smoke kontrolünden geçti.
 
-## 4. Benchmark
+## 4. AES performans ölçümü
+
+AES-128 CBC yerel ölçümü (Python 3.13.7 / Windows 11, tek çalıştırma; ağ ve protokol süresi dahil değildir):
+
+| Veri | Şifreleme | Çözme | Toplam |
+| --- | ---: | ---: | ---: |
+| 256 KiB | 0.542 sn | 0.582 sn | 1.124 sn |
+| 1 MiB | 2.194 sn | 2.283 sn | 4.477 sn |
+
+Ölçüm sırasında anahtar programı her mesaj için bir kez üretildi. MixColumns çarpımları modül yüklenirken oluşturulan GF(2^8) tablolarından okundu. Ağ üzerinden PDF aktarımı bu ölçümün dışında kalır; canlı demo süresi bağlantı ve diğer bileşenlere göre değişir.
+
+Ham AES ölçümleri `benchmark/aes_results.csv` dosyasındadır.
+
+## 5. Benchmark
 
 10 ölçümün ortalama değerleri (bu çalışma ortamında, Python 3.13.7 / Windows 11):
 
@@ -44,7 +57,7 @@ Manuel AES sonucu, PyCryptodome **3.24.1** ile karşılaştırıldı: şifreli m
 
 Ham ölçümler `benchmark/runs.csv`, özet `benchmark/results.csv` içindedir. Süreler makineye ve Python sürümüne göre değişir.
 
-## 5. Demo adımları
+## 6. Demo adımları
 
 1. Sunucuyu `python Server/server.py --host 0.0.0.0 --port 5000` ile çalıştırın.
 2. İki istemciyi önce `--mode insecure` ile bağlayın; metin ve PDF aktarın.
@@ -52,7 +65,7 @@ Ham ölçümler `benchmark/runs.csv`, özet `benchmark/results.csv` içindedir. 
 4. RSA, DH, ECC ve KYBER yöntemlerini sırayla deneyin. Güvenli kipte dış çerçeve başlığı `SECURE` olmalı, mesaj içeriği ve dosya adı açık görünmemelidir.
 5. GUI için `pip install -r requirements.txt` ve ardından `python Client/gui.py` çalıştırın.
 
-## 6. Güvenlik sınırları ve kalan demo kanıtı
+## 7. Güvenlik sınırları ve kalan demo kanıtı
 
 - Anahtar değişimi tarafları kimlik doğrulamaz; aktif ağ saldırganı araya girebilir.
 - Sunucu mesajları bilerek açar; uçtan uca şifreleme hedeflenmemiştir.
