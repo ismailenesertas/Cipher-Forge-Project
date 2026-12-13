@@ -77,7 +77,7 @@ def oaep_decode(encoded: bytes, label: bytes = _LABEL) -> bytes:
 
 
 def oaep_encrypt(n: int, e: int, message: bytes, seed: bytes, label: bytes = _LABEL) -> bytes:
-    if not isinstance(n, int) or not isinstance(e, int) or n <= 0 or e <= 0:
+    if type(n) is not int or type(e) is not int or n <= 0 or e <= 0:
         raise ValueError("invalid RSA public key")
     k = (n.bit_length() + 7) // 8
     encoded = oaep_encode(message, k, seed, label)
@@ -88,7 +88,7 @@ def oaep_encrypt(n: int, e: int, message: bytes, seed: bytes, label: bytes = _LA
 
 
 def oaep_decrypt(n: int, d: int, ciphertext: bytes, label: bytes = _LABEL) -> bytes:
-    if not isinstance(n, int) or not isinstance(d, int) or n <= 0 or d <= 0:
+    if type(n) is not int or type(d) is not int or n <= 0 or d <= 0:
         raise ValueError("decryption error")
     k = (n.bit_length() + 7) // 8
     if not isinstance(ciphertext, bytes) or len(ciphertext) != k:
@@ -142,14 +142,17 @@ class RSAKeyExchange(base.KeyExchange):
 
     def __init__(self):
         self._private_key = None
+        self._server_started = False
         self._client_used = False
 
     def server_start(self) -> bytes:
-        if self._private_key is not None:
+        if self._server_started:
             raise ValueError("key-exchange object is single-use")
         n, e, d = generate_keypair()
+        server_msg = n.to_bytes(MODULUS_BYTES, "big") + e.to_bytes(4, "big")
         self._private_key = (n, d)
-        return n.to_bytes(MODULUS_BYTES, "big") + e.to_bytes(4, "big")
+        self._server_started = True
+        return server_msg
 
     def client_respond(self, server_msg: bytes) -> tuple[bytes, bytes]:
         if self._client_used:

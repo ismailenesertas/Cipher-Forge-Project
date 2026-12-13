@@ -24,7 +24,7 @@ _KDF_INFO = b"cipherforge-kex-dh"
 
 
 def dh_public(private_exponent: int) -> int:
-    if not isinstance(private_exponent, int) or isinstance(private_exponent, bool):
+    if type(private_exponent) is not int:
         raise TypeError("private exponent must be an integer")
     if not 2**255 <= private_exponent < 2**256:
         raise ValueError("private exponent must be a 256-bit value")
@@ -32,13 +32,13 @@ def dh_public(private_exponent: int) -> int:
 
 
 def validate_public(public_value: int) -> int:
-    if not isinstance(public_value, int) or isinstance(public_value, bool) or not 2 <= public_value <= P - 2:
+    if type(public_value) is not int or not 2 <= public_value <= P - 2:
         raise ValueError("invalid DH public value")
     return public_value
 
 
 def dh_shared(private_exponent: int, peer_public: int) -> bytes:
-    if not isinstance(private_exponent, int) or isinstance(private_exponent, bool):
+    if type(private_exponent) is not int:
         raise ValueError("invalid private exponent")
     if not 2**255 <= private_exponent < 2**256:
         raise ValueError("private exponent must be a 256-bit value")
