@@ -61,7 +61,9 @@ class CipherForgeGui(ctk.CTk):
         self.mode_menu = ctk.CTkOptionMenu(panel, values=[P.MODE_INSECURE, P.MODE_SECURE],
                                            command=self._mode_changed, width=125)
         self.mode_menu.grid(row=0, column=3, padx=8, pady=10)
-        self.kex_menu = ctk.CTkOptionMenu(panel, values=["RSA", "DH", "ECC", "KYBER"], width=100)
+        self.kex_menu = ctk.CTkOptionMenu(panel, values=["RSA", "DH", "ECC", "KYBER"], width=100,
+                                          command=lambda _value: self._mode_changed(self.mode_menu.get()))
+        self.kex_menu.set("KYBER")         # varsayılan: post-kuantum yöntem
         self.kex_menu.grid(row=0, column=4, padx=8, pady=10)
         self.connect_button = ctk.CTkButton(panel, text="Bağlan", command=self._connect)
         self.connect_button.grid(row=0, column=5, padx=8, pady=10)
@@ -172,6 +174,7 @@ class CipherForgeGui(ctk.CTk):
                 self._append(f"{args[0]} bir dosya gönderdi: {args[1]}")
             elif kind == "disconnected":
                 self._set_connected(False)
+                self._mode_changed(self.mode_menu.get())   # rozet ve yöntem menüsü seçili moda dönsün
                 self.status.configure(text=f"Bağlantı koptu: {args[0]}")
             elif kind == "connect_done":
                 result, error = args
