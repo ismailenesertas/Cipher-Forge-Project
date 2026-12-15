@@ -21,7 +21,8 @@ Kripto algoritmaları kütüphane kullanılmadan elle yazılır. Hazır kripto k
 | RSA-2048 (OAEP), DH-2048, ECDH P-256 | Hazır, anahtar değişim testleri geçiyor |
 | Güvenli mod (Encrypt-then-MAC, sıra denetimi, gizli başlık) | Hazır, dört yöntemle uçtan uca test edildi |
 | customtkinter arayüzü ve Manual AES karşılaştırması | Hazır; `pip install -r requirements.txt` gerekir |
-| Wireshark kayıtları, teknik rapor ve sunum | Son teslim hazırlığı |
+| Wireshark kayıtları (`captures/`) | Güvensiz kip ve dört yöntemle güvenli kip; yerel loopback kayıtları |
+| Teknik rapor ve sunum taslağı | [RAPOR.md](RAPOR.md), [SUNUM_TASLAGI.md](SUNUM_TASLAGI.md) |
 
 ## Grup Üyeleri
 
@@ -77,11 +78,11 @@ python client.py --host <SUNUCU_IP> --name ali --mode insecure
 # python client.py --host <SUNUCU_IP> --name veli --mode insecure
 
 # İki ayrı terminalde güvenli mod (önce güvensiz istemcileri kapatın):
-# python client.py --host <SUNUCU_IP> --name ali --mode secure --kex ECC
-# python client.py --host <SUNUCU_IP> --name veli --mode secure --kex ECC
+# python client.py --host <SUNUCU_IP> --name ali --mode secure --kex KYBER
+# python client.py --host <SUNUCU_IP> --name veli --mode secure --kex KYBER
 ```
 
-Güvenli kipte iki istemci için de `--mode secure` seçin. Anahtar yöntemi `RSA`, `DH`, `ECC` veya `KYBER` olabilir. Masaüstü arayüzü için:
+Güvenli kipte iki istemci için de `--mode secure` seçin. Anahtar yöntemi `RSA`, `DH`, `ECC` veya `KYBER` olabilir; varsayılan post-kuantum `KYBER`'dir. Güvenli kipte büyük dosyalar yavaş aktarılır (1 MB ≈ 39 sn), demoda küçük PDF kullanın. Masaüstü arayüzü için:
 
 ```bash
 cd Client
@@ -94,7 +95,7 @@ python gui.py
 python -m unittest discover -s tests
 ```
 
-Her algoritma resmi test vektörleriyle doğrulanır (FIPS 202, FIPS 203 / NIST ACVP; diğerleri için FIPS-197, FIPS 180-4, RFC 4231, RFC 5869, RFC 8017 ve NIST CAVP). Vektörlerin kaynağı her test dosyasının başında yazılıdır.
+147 test vardır. Her algoritma resmi test vektörleriyle doğrulanır (FIPS 202, FIPS 203 / NIST ACVP; diğerleri için FIPS-197, FIPS 180-4, RFC 4231, RFC 5869, RFC 8017 ve NIST CAVP). Vektörlerin kaynağı her test dosyasının başında yazılıdır.
 
 ### Benchmark
 
@@ -108,19 +109,19 @@ Hazır olan her anahtar dağıtım yöntemi için 10 ölçüm yapar: anahtar ür
 
 ```
 Server/      Asyncio sunucu: mesajı yazar, dosyayı kaydeder, diğer istemciye iletir
-Client/      İstemci çekirdeği (client_core.py), komut satırı istemcisi (client.py); arayüz (planlandı)
+Client/      İstemci çekirdeği (client_core.py), komut satırı istemcisi (client.py), customtkinter arayüzü (gui.py)
 common/      Ortak ağ protokolü (protocol.py)
 crypto/      Elle yazılmış AES, SHA-256, HMAC, HKDF, sayı teorisi ve SHA3 algoritmaları
              kex/ altında RSA-OAEP, DH, ECDH P-256 ve ML-KEM-768
 benchmark/   Anahtar dağıtım yöntemleri ölçüm betiği
 tests/       Birim ve uçtan uca testler; vectors/ altında resmi test vektörleri
 Manual_AES/  Manuel AES'i PyCryptodome ile karşılaştıran betik
-captures/    Wireshark .pcapng kayıtları (planlandı)
+captures/    Wireshark .pcapng kayıtları: güvensiz kip ve dört yöntemle güvenli kip
 ```
 
 ## Manuel AES Modülü
 
-AES-128 kütüphanesiz kodlanır (S-box, SubBytes, ShiftRows, MixColumns, key expansion, CBC + PKCS7). Aynı girdi için kütüphaneli çıktıyla karşılaştırılır; farkların nedenleri (dolgu, çalışma modu, IV) raporda açıklanır. Betik `Manual_AES` klasöründe yer alacaktır.
+AES-128 kütüphanesiz kodlanır (S-box, SubBytes, ShiftRows, MixColumns, key expansion, CBC + PKCS7). Aynı girdi için kütüphaneli çıktıyla karşılaştırılır; farkların nedenleri (dolgu, çalışma modu, IV) raporda açıklanır. Betik: `python Manual_AES/compare.py` (PyCryptodome gerekir).
 
 ## Çalışma Kuralları
 
