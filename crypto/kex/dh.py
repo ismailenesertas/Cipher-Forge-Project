@@ -68,13 +68,17 @@ class DHKeyExchange(base.KeyExchange):
 
     def __init__(self):
         self._private = None
+        self._server_started = False
         self._client_used = False
 
     def server_start(self) -> bytes:
-        if self._private is not None:
+        if self._server_started:
             raise ValueError("key-exchange object is single-use")
-        self._private = secrets.randbelow(2**255) + 2**255
-        return _encode_public(dh_public(self._private))
+        private = secrets.randbelow(2**255) + 2**255
+        server_msg = _encode_public(dh_public(private))
+        self._private = private
+        self._server_started = True
+        return server_msg
 
     def client_respond(self, server_msg: bytes) -> tuple[bytes, bytes]:
         if self._client_used:
@@ -89,7 +93,8 @@ class DHKeyExchange(base.KeyExchange):
     def server_finish(self, client_msg: bytes) -> bytes:
         if self._private is None:
             raise ValueError("server_start must be called before server_finish")
-        client_public = _decode_public(client_msg)
-        shared = dh_shared(self._private, client_public)
+        private = self._private
         self._private = None
+        client_public = _decode_public(client_msg)
+        shared = dh_shared(private, client_public)
         return _derive_key(shared)

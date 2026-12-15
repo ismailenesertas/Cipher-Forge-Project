@@ -1,9 +1,10 @@
 """Diffie-Hellman tests for RFC 3526 group 14."""
 
+import hmac
 import os
 import sys
 import unittest
-from unittest.mock import patch
+from unittest.mock import call, patch
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 
@@ -112,12 +113,150 @@ class DhTests(unittest.TestCase):
                     dh.dh_shared(2**255, 2)
 
     def test_key_exchange_contract(self):
-        server = dh.DHKeyExchange()
-        client = dh.DHKeyExchange()
-        server_msg = server.server_start()
-        client_msg, client_key = client.client_respond(server_msg)
-        self.assertEqual(server.server_finish(client_msg), client_key)
+        self.assertIs(base.REGISTRY["DH"], dh.DHKeyExchange)
+        server, client = base.create("DH"), base.create("DH")
+        self.assertIsNot(server, client)
+        self.assertIsInstance(server, dh.DHKeyExchange)
+        self.assertIsInstance(client, dh.DHKeyExchange)
+        limit = 2**255
+        with patch.object(dh.secrets, "randbelow", side_effect=[19, 1309]) as randbelow:
+            with patch.object(dh, "hkdf", wraps=dh.hkdf) as hkdf:
+                server_msg = server.server_start()
+                client_msg, client_key = client.client_respond(server_msg)
+                server_key = server.server_finish(client_msg)
+
+        for message, private in ((server_msg, limit + 19), (client_msg, limit + 1309)):
+            self.assertIsInstance(message, bytes)
+            self.assertEqual(len(message), 256)
+            self.assertEqual(int.from_bytes(message, "big"), pow(dh.G, private, dh.P))
+        self.assertEqual(len(server_msg) + len(client_msg), 512)
+        self.assertEqual(server_key, client_key)
         self.assertEqual(len(client_key), base.AES_KEY_LEN)
+        self.assertEqual(len(client_key), 16)
+        self.assertIsInstance(client_key, bytes)
+
+        shared = pow(int.from_bytes(client_msg, "big"), limit + 19, dh.P).to_bytes(256, "big")
+        self.assertEqual(shared[0], 0)
+        info = b"cipherforge-kex-dh"
+        hkdf.assert_has_calls([call(shared, b"", info, 16)] * 2)
+        self.assertEqual(hkdf.call_count, 2)
+        prk = hmac.digest(bytes(32), shared, "sha256")
+        self.assertEqual(client_key, hmac.digest(prk, info + b"\x01", "sha256")[:16])
+        self.assertEqual(randbelow.call_args_list, [call(limit)] * 2)
+        self._assert_server_consumed(server, client_msg)
+
+    def _assert_server_consumed(self, server, client_msg):
+        self.assertIsNone(server._private)
+        with self.assertRaisesRegex(ValueError, "server_start must be called"):
+            server.server_finish(client_msg)
+        with patch.object(dh.secrets, "randbelow") as randbelow:
+            with self.assertRaisesRegex(ValueError, "single-use"):
+                server.server_start()
+            randbelow.assert_not_called()
+
+    def test_private_exponent_boundaries_across_independent_sessions(self):
+        limit = 2**255
+        with patch.object(dh.secrets, "randbelow", side_effect=[0, limit - 1, limit - 1, 0]) as rng:
+            for server_offset, client_offset in ((0, limit - 1), (limit - 1, 0)):
+                with self.subTest(server_uses_lower_bound=server_offset == 0):
+                    server, client = base.create("DH"), base.create("DH")
+                    offer = server.server_start()
+                    reply, key = client.client_respond(offer)
+                    self.assertEqual(offer, pow(dh.G, limit + server_offset, dh.P).to_bytes(256, "big"))
+                    self.assertEqual(reply, pow(dh.G, limit + client_offset, dh.P).to_bytes(256, "big"))
+                    self.assertEqual(server.server_finish(reply), key)
+        self.assertEqual(rng.call_args_list, [call(limit)] * 4)
+
+    def test_server_finish_requires_start(self):
+        with self.assertRaisesRegex(ValueError, "server_start must be called"):
+            dh.DHKeyExchange().server_finish(bytes(256))
+
+    def test_pending_server_rejects_second_start_before_randomness(self):
+        server = dh.DHKeyExchange()
+        with patch.object(dh.secrets, "randbelow", return_value=0) as rng:
+            server.server_start()
+            with self.assertRaisesRegex(ValueError, "single-use"):
+                server.server_start()
+            rng.assert_called_once_with(2**255)
+
+    def test_failed_server_start_leaves_instance_available(self):
+        server = dh.DHKeyExchange()
+        with patch.object(dh, "_encode_public", side_effect=ValueError("encoding failed")):
+            with self.assertRaisesRegex(ValueError, "encoding failed"):
+                server.server_start()
+        self.assertIsNone(server._private)
+        self.assertFalse(server._server_started)
+        offer = server.server_start()
+        reply, key = dh.DHKeyExchange().client_respond(offer)
+        self.assertTrue(server.server_finish(reply) == key)
+
+    def test_invalid_messages_fail_before_crypto_and_consume_active_server(self):
+        invalid_messages = [
+            ("non-bytes", bytearray(256)), ("none", None), ("empty", b""),
+            ("short", bytes(255)), ("long", bytes(257)),
+        ]
+        invalid_messages.extend(
+            (name, value.to_bytes(256, "big"))
+            for name, value in (("zero", 0), ("one", 1), ("P-1", dh.P - 1), ("P", dh.P),
+                                ("P+1", dh.P + 1), ("maximum", 2**2048 - 1))
+        )
+        for name, message in invalid_messages:
+            with self.subTest(message=name):
+                server, client = dh.DHKeyExchange(), dh.DHKeyExchange()
+                server.server_start()
+                with (
+                    patch.object(dh.secrets, "randbelow") as rng,
+                    patch.object(dh, "mod_pow") as mod_pow,
+                    patch.object(dh, "hkdf") as hkdf,
+                ):
+                    with self.assertRaises(ValueError):
+                        client.client_respond(message)
+                    with self.assertRaises(ValueError):
+                        server.server_finish(message)
+                    rng.assert_not_called()
+                    mod_pow.assert_not_called()
+                    hkdf.assert_not_called()
+                self._assert_server_consumed(server, message)
+
+    def test_public_message_boundaries_are_accepted_in_both_roles(self):
+        for name, value in (("lower", 2), ("upper", dh.P - 2)):
+            with self.subTest(boundary=name):
+                message = value.to_bytes(256, "big")
+                server, client = dh.DHKeyExchange(), dh.DHKeyExchange()
+                server.server_start()
+                reply, client_key = client.client_respond(message)
+                self.assertEqual(len(reply), 256)
+                self.assertEqual(len(client_key), 16)
+                self.assertEqual(len(server.server_finish(message)), 16)
+
+    def test_shared_secret_and_hkdf_errors_consume_active_server(self):
+        for operation in ("dh_shared", "hkdf"):
+            with self.subTest(operation=operation):
+                server = dh.DHKeyExchange()
+                server.server_start()
+                peer_message = (2).to_bytes(256, "big")
+
+                def fail_after_reference_cleanup(*args):
+                    self.assertIsNone(server._private)
+                    raise ValueError("injected failure")
+
+                with patch.object(dh, operation, side_effect=fail_after_reference_cleanup) as fail:
+                    with self.assertRaisesRegex(ValueError, "injected failure"):
+                        server.server_finish(peer_message)
+                    fail.assert_called_once()
+                self._assert_server_consumed(server, peer_message)
+
+    def test_client_retry_and_cross_role_usage(self):
+        server, client = dh.DHKeyExchange(), dh.DHKeyExchange()
+        offer = server.server_start()
+        with self.assertRaises(ValueError):
+            client.client_respond(b"")
+        reply, key = client.client_respond(offer)
+        with self.assertRaisesRegex(ValueError, "single-use"):
+            client.client_respond(offer)
+        self.assertEqual(len(server.client_respond(offer)[0]), 256)
+        self.assertEqual(len(client.server_start()), 256)
+        self.assertTrue(server.server_finish(reply) == key)
 
     def test_accepts_public_value_boundaries(self):
         for value in (2, dh.P - 2):
