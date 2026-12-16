@@ -3,11 +3,13 @@
 import os
 import sys
 import unittest
+from unittest.mock import patch
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 
 from crypto.aes import (cbc_decrypt, cbc_encrypt, decrypt_block, encrypt_block,
                         pkcs7_pad, pkcs7_unpad)  # noqa: E402
+import crypto.aes as aes  # noqa: E402
 
 
 class AesBlockTests(unittest.TestCase):
@@ -20,6 +22,31 @@ class AesBlockTests(unittest.TestCase):
 
 
 class AesCbcTests(unittest.TestCase):
+    def test_cbc_reuses_one_key_schedule_per_message(self):
+        key = bytes(range(16))
+        iv = bytes(range(16, 32))
+        data = b"scheduled once " * 100
+
+        original_expand = aes._expand_key
+        with patch.object(aes, "_expand_key", wraps=original_expand) as expand:
+            encrypted = cbc_encrypt(key, iv, data)
+            self.assertEqual(expand.call_count, 1)
+
+        with patch.object(aes, "_expand_key", wraps=original_expand) as expand:
+            self.assertEqual(cbc_decrypt(key, iv, encrypted), data)
+            self.assertEqual(expand.call_count, 1)
+
+    def test_mix_column_tables_match_gf_multiplication(self):
+        for multiplier, table in (
+            (2, aes._MUL2), (3, aes._MUL3), (9, aes._MUL9),
+            (11, aes._MUL11), (13, aes._MUL13), (14, aes._MUL14),
+        ):
+            with self.subTest(multiplier=multiplier):
+                self.assertEqual(
+                    table,
+                    tuple(aes._mul(value, multiplier) for value in range(256)),
+                )
+
     def test_nist_sp_800_38a_f2_1(self):
         key = bytes.fromhex("2b7e151628aed2a6abf7158809cf4f3c")
         iv = bytes.fromhex("000102030405060708090a0b0c0d0e0f")
