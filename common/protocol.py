@@ -4,8 +4,8 @@
 
     | 4 bayt: toplam uzunluk | 2 bayt: başlık uzunluğu | başlık (JSON, UTF-8) | yük (ham bayt) |
 
-Uzunluklar big-endian. Yük, metin ya da dosya parçasının baytlarıdır.
-Güvensiz modda yük açık gider; güvenli modda AES ile şifrelenmiş olarak gidecek.
+Uzunluklar big-endian. Güvensiz modda yük açık taşınır. Güvenli modda uygulama
+başlığı ve yük, SECURE çerçevesinin içinde şifrelenmiş ve doğrulanmış taşınır.
 """
 
 import json

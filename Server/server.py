@@ -1,7 +1,8 @@
-"""Cipher Forge sunucusu (asyncio).
+"""Cipher Forge asyncio sunucusu.
 
-İstemciler birbirine bağlanmaz; her mesaj önce buraya gelir, sunucu ekrana yazar
-(dosyaysa kaydeder) ve diğer istemciye iletir. Şu an yalnızca güvensiz mod vardır.
+İstemciler birbirine doğrudan bağlanmaz. Sunucu güvensiz modda mesaj ve dosya
+çerçevelerini iletir; güvenli modda istemci başına anahtar değişimi yapar,
+şifreli kayıtları doğrular ve içeriği diğer istemci için yeniden şifreler.
 """
 
 import argparse
