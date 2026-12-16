@@ -3,7 +3,12 @@
 import asyncio
 import os
 import queue
+import subprocess
 import threading
+import time
+from datetime import datetime
+from enum import Enum
+from pathlib import Path
 from tkinter import filedialog, messagebox
 
 import customtkinter as ctk
@@ -26,6 +31,22 @@ _SECURE = ("#166534", "#86EFAC")
 _INSECURE = ("#991B1B", "#FDA4AF")
 
 
+class ConnectionState(Enum):
+    IDLE = "Bağlı değil"
+    CONNECTING = "Bağlanıyor…"
+    CONNECTED = "Bağlandı"
+    DISCONNECTING = "Bağlantı kesiliyor…"
+    LOST = "Bağlantı koptu"
+    FAILED = "Bağlantı başarısız"
+    CLEANUP_FAILED = "Bağlantı temizlenemedi"
+    CLOSING = "Uygulama kapatılıyor…"
+
+
+_CONNECTABLE = {ConnectionState.IDLE, ConnectionState.LOST, ConnectionState.FAILED}
+_DISABLED_FG = ("#DCE4EF", "#27364C")
+_DISABLED_TEXT = ("#51647D", "#9EABC0")
+
+
 class CipherForgeGui(ctk.CTk):
     def __init__(self):
         ctk.set_appearance_mode("dark")
@@ -40,14 +61,22 @@ class CipherForgeGui(ctk.CTk):
         self.loop_thread = threading.Thread(target=self._run_loop, name="cipherforge-asyncio", daemon=True)
         self.loop_thread.start()
         self.client = None
-        self.connected = False
+        self.connection_state = ConnectionState.IDLE
+        self._attempt = None
+        self._close_destination = None
+        self._close_future = None
+        self._pending_messages = {}
         self._build_ui()
-        self.after(50, self._drain_events)
+        self._set_state(ConnectionState.IDLE)
+        self._event_poll = self.after(50, self._drain_events)
         self.protocol("WM_DELETE_WINDOW", self._on_close)
 
     def _run_loop(self):
         asyncio.set_event_loop(self.loop)
-        self.loop.run_forever()
+        try:
+            self.loop.run_forever()
+        finally:
+            self.loop.close()
 
     def _build_ui(self):
         self.grid_columnconfigure(1, weight=1)
@@ -110,10 +139,13 @@ class CipherForgeGui(ctk.CTk):
         conversation.grid_rowconfigure(1, weight=1)
         ctk.CTkLabel(conversation, text="Sohbet", font=ctk.CTkFont(size=16, weight="bold")).grid(
             row=0, column=0, padx=12, pady=(8, 4), sticky="w")
-        self.chat = ctk.CTkTextbox(
-            conversation, corner_radius=8, fg_color=_BACKGROUND, wrap="word", state="disabled",
-            width=1, height=1)
+        self.chat = ctk.CTkScrollableFrame(
+            conversation, corner_radius=8, fg_color=_BACKGROUND, width=1, height=1)
         self.chat.grid(row=1, column=0, padx=12, sticky="nsew")
+        self.chat.grid_columnconfigure(0, weight=1)
+        self._chat_row = 0
+        self._bubble_labels = []
+        self.chat.bind("<Configure>", self._wrap_messages)
 
         send_panel = ctk.CTkFrame(conversation, fg_color="transparent")
         send_panel.grid(row=2, column=0, padx=12, pady=10, sticky="ew")
@@ -149,11 +181,20 @@ class CipherForgeGui(ctk.CTk):
                     label.configure(wraplength=wraplength)
 
         footer.bind("<Configure>", wrap_footer)
-        self._mode_changed(self.mode_menu.get())
+
+    @property
+    def connected(self):
+        return self.connection_state is ConnectionState.CONNECTED
 
     def _mode_changed(self, label):
-        enabled = not self.connected and _MODES[label] == P.MODE_SECURE
-        self.kex_menu.configure(state="normal" if enabled else "disabled")
+        enabled = self.connection_state in _CONNECTABLE and _MODES[label] == P.MODE_SECURE
+        theme = ctk.ThemeManager.theme["CTkOptionMenu"]
+        self.kex_menu.configure(
+            state="normal" if enabled else "disabled",
+            fg_color=theme["fg_color"] if enabled else _DISABLED_FG,
+            button_color=theme["button_color"] if enabled else _DISABLED_FG,
+            text_color_disabled=_DISABLED_TEXT,
+        )
 
     def _show_session(self, info=None):
         self.details.configure(text="")
@@ -170,119 +211,264 @@ class CipherForgeGui(ctk.CTk):
             self.details.configure(text="Güvensiz modda içerik ağda açık taşınır.")
             self.details.grid()
 
-    def _set_connected(self, value):
-        self.connected = value
-        locked = "disabled" if value else "normal"
-        for widget in (self.host_entry, self.port_entry, self.name_entry,
-                       self.mode_menu):
-            widget.configure(state=locked)
+    def _set_state(self, state, detail=None):
+        if self.connected and state is not ConnectionState.CONNECTED:
+            for label in self._pending_messages.values():
+                label.configure(text="Teslim doğrulanamadı", text_color=_INSECURE)
+            self._pending_messages.clear()
+        self.connection_state = state
+        can_connect = state in _CONNECTABLE
+        can_disconnect = self.connected or state is ConnectionState.CLEANUP_FAILED
+        self.status.configure(text=f"{state.value}: {detail}" if detail else state.value)
+        for widget in (self.host_entry, self.port_entry, self.name_entry, self.mode_menu):
+            widget.configure(state="normal" if can_connect else "disabled")
         self._mode_changed(self.mode_menu.get())
-        self.connect_button.configure(state="disabled" if value else "normal")
-        self.disconnect_button.configure(state="normal" if value else "disabled")
-        self.send_button.configure(state="normal" if value else "disabled")
-        self.file_button.configure(state="normal" if value else "disabled")
+        controls = (
+            (self.connect_button, can_connect, False),
+            (self.disconnect_button, can_disconnect, True),
+            (self.send_button, self.connected, False),
+            (self.file_button, self.connected, True),
+        )
+        for button, enabled, secondary in controls:
+            active_color = "transparent" if secondary else ctk.ThemeManager.theme["CTkButton"]["fg_color"]
+            button.configure(state="normal" if enabled else "disabled",
+                             fg_color=active_color if enabled else _DISABLED_FG,
+                             text_color_disabled=_DISABLED_TEXT)
+        self.message_entry.configure(state="normal" if self.connected else "disabled")
+        self._show_session(self.client.session_info if self.connected else None)
 
     def _connect(self):
-        try:
-            host = self.host_entry.get().strip()
-            port = int(self.port_entry.get())
-            name = self.name_entry.get().strip()
-            if not host or not name or not 1 <= port <= 65535:
-                raise ValueError("Sunucu adresi, geçerli port ve ad gerekli.")
-        except ValueError as exc:
-            messagebox.showerror("Bağlantı bilgisi", str(exc))
+        if self.connection_state not in _CONNECTABLE:
             return
-        self.client = Client(name, on_text=lambda sender, text: self.events.put(("text", sender, text)),
-                             on_file=lambda sender, path: self.events.put(("file", sender, path)),
-                             on_disconnect=lambda reason: self.events.put(("disconnected", reason)))
-        self._show_session()
-        self.status.configure(text="Bağlanıyor…")
+        host = self.host_entry.get().strip()
+        name = self.name_entry.get().strip()
+        try:
+            port = int(self.port_entry.get())
+            if not 1 <= port <= 65535:
+                raise ValueError
+        except ValueError:
+            messagebox.showerror("Bağlantı bilgisi", "Port 1–65535 arasında bir tam sayı olmalı.")
+            return
+        if not host or not name:
+            messagebox.showerror("Bağlantı bilgisi", "Sunucu adresi ve kullanıcı adı gerekli.")
+            return
+
         mode, kex = _MODES[self.mode_menu.get()], self.kex_menu.get()
-        future = asyncio.run_coroutine_threadsafe(
-            self.client.connect(host, port, mode=mode, kex=kex), self.loop)
-        future.add_done_callback(lambda done: self._future_event("connect_done", done))
+        attempt = object()
+        client = Client(
+            name,
+            on_text=lambda sender, text: self.events.put((attempt, "text", sender, text)),
+            on_file=lambda sender, path: self.events.put((attempt, "file", sender, path)),
+            on_disconnect=lambda reason: self.events.put((attempt, "disconnected", reason)),
+        )
+        self._attempt, self.client = attempt, client
+        self._set_state(ConnectionState.CONNECTING)
+        self._submit(attempt, "connect_done", client.connect(host, port, mode=mode, kex=kex))
+
+    def _start_cleanup(self, destination, detail=None):
+        self._close_destination = destination, detail
+        self._set_state(ConnectionState.DISCONNECTING, detail)
+        self._close_future = self._submit(self._attempt, "disconnect_done", self.client.close())
 
     def _disconnect(self):
-        if self.client is not None:
-            future = asyncio.run_coroutine_threadsafe(self.client.close(), self.loop)
-            future.add_done_callback(lambda done: self._future_event("disconnect_done", done))
+        if self.connected:
+            self._start_cleanup(ConnectionState.IDLE)
+        elif self.connection_state is ConnectionState.CLEANUP_FAILED:
+            self._start_cleanup(*self._close_destination)
 
     def _send_text(self):
+        if not self.connected:
+            return
         text = self.message_entry.get().strip()
-        if not text or not self.connected:
+        if not text:
             return
         self.message_entry.delete(0, "end")
-        self._append(f"Ben: {text}")
-        future = asyncio.run_coroutine_threadsafe(self.client.send_text(text), self.loop)
-        future.add_done_callback(lambda done: self._future_event("send_done", done))
+        label = self._add_message("Ben", text, outgoing=True)
+        self._send_message(label, self.client.send_text(text))
 
     def _choose_pdf(self):
+        if not self.connected:
+            return
+        attempt, client = self._attempt, self.client
         path = filedialog.askopenfilename(filetypes=[("PDF dosyaları", "*.pdf")])
-        if path and self.connected:
-            self._append(f"Ben: {os.path.basename(path)} gönderiliyor…")
-            future = asyncio.run_coroutine_threadsafe(self.client.send_file(path), self.loop)
-            future.add_done_callback(lambda done: self._future_event("send_done", done))
+        if not path or not self.connected or attempt is not self._attempt or client is not self.client:
+            return
+        pdf = Path(path)
+        if pdf.suffix.lower() != ".pdf" or not pdf.is_file():
+            messagebox.showerror("PDF gönderimi", "Var olan bir PDF dosyası seçin.")
+            return
+        label = self._add_message("Ben", pdf.name, outgoing=True, kind="PDF")
+        self._send_message(label, client.send_file(path))
 
-    def _future_event(self, kind, future):
+    def _send_message(self, label, coroutine):
+        message_id = object()
+        self._pending_messages[message_id] = label
+        self._submit(self._attempt, "send_done", coroutine, message_id)
+
+    def _submit(self, attempt, kind, coroutine, *context):
+        future = asyncio.run_coroutine_threadsafe(coroutine, self.loop)
+        future.add_done_callback(lambda done: self._future_event(attempt, kind, done, *context))
+        return future
+
+    def _future_event(self, attempt, kind, future, *context):
         try:
             result = future.result()
-            self.events.put((kind, result, None))
         except Exception as exc:
-            self.events.put((kind, None, str(exc)))
+            self.events.put((attempt, kind, None, str(exc) or type(exc).__name__, *context))
+        else:
+            self.events.put((attempt, kind, result, None, *context))
 
     def _drain_events(self):
         while True:
             try:
-                event = self.events.get_nowait()
+                attempt, kind, *args = self.events.get_nowait()
             except queue.Empty:
                 break
-            kind, *args = event
-            if kind == "text":
-                self._append(f"{args[0]}: {args[1]}")
-            elif kind == "file":
-                self._append(f"{args[0]} bir dosya gönderdi: {args[1]}")
-            elif kind == "disconnected":
-                self._set_connected(False)
-                self._show_session()
-                self.status.configure(text=f"Bağlantı koptu: {args[0]}")
-            elif kind == "connect_done":
-                result, error = args
-                if error:
-                    self._show_session()
-                    self.status.configure(text="Bağlantı başarısız")
-                    messagebox.showerror("Bağlantı hatası", error)
-                    self.client = None
+            if attempt is not self._attempt or attempt is None:
+                continue
+            state = self.connection_state
+            if kind == "disconnected" and state in (ConnectionState.CONNECTING, ConnectionState.CONNECTED):
+                self._start_cleanup(ConnectionState.LOST, args[0])
+            elif kind == "connect_done" and state is ConnectionState.CONNECTING:
+                _, error = args
+                if error is None:
+                    self._set_state(ConnectionState.CONNECTED)
                 else:
-                    self._set_connected(True)
-                    self.status.configure(text="Bağlandı")
-                    self._show_session(self.client.session_info)
-            elif kind == "disconnect_done":
-                self._set_connected(False)
-                self.client = None
-                self.status.configure(text="Bağlantı kapatıldı")
-                self._show_session()
-            elif kind == "send_done":
-                result, error = args
-                if error:
-                    self._append(f"Gönderim hatası: {error}")
-                elif result is False:
-                    self._append("Mesaj sunucuya ulaştı; karşı istemci bağlı değil.")
-        self.after(50, self._drain_events)
+                    self._start_cleanup(ConnectionState.FAILED, error)
+            elif kind == "disconnect_done" and state is ConnectionState.DISCONNECTING:
+                _, error = args
+                self._close_future = None
+                if error is not None:
+                    self._set_state(ConnectionState.CLEANUP_FAILED, error)
+                else:
+                    destination, detail = self._close_destination
+                    self._attempt = self.client = self._close_destination = None
+                    self._set_state(destination, detail)
+            elif self.connected:
+                if kind == "text":
+                    self._add_message(args[0], args[1])
+                elif kind == "file":
+                    self._add_message(args[0], Path(args[1]).name, kind="PDF", file_path=args[1])
+                elif kind == "send_done":
+                    result, error, message_id = args
+                    label = self._pending_messages.pop(message_id, None)
+                    if label is not None:
+                        if error is not None:
+                            label.configure(text=f"Gönderim başarısız: {error}", text_color=_INSECURE)
+                        elif result is True:
+                            label.configure(text="Teslim edildi", text_color=_SECURE)
+                        else:
+                            label.configure(text="Teslim edilmedi", text_color=_MUTED)
+        self._event_poll = self.after(50, self._drain_events)
+
+    def _wrap_messages(self, event):
+        width = self.chat._reverse_widget_scaling(event.width)
+        wrap = max(100, int(width * 0.72) - 28)
+        for label in self._bubble_labels:
+            label.configure(wraplength=wrap)
+
+    def _add_message(self, sender, text, *, outgoing=False, kind=None, file_path=None):
+        color = ("#DCEBFF", "#203B5C") if outgoing else _SURFACE
+        card = ctk.CTkFrame(self.chat, corner_radius=10, fg_color=color)
+        card.grid(row=self._chat_row, column=0, padx=8, pady=4, sticky="e" if outgoing else "w")
+        self._chat_row += 1
+        caption = f"{sender} · {datetime.now():%H:%M}"
+        if kind:
+            caption = f"{kind} · {caption}"
+        ctk.CTkLabel(card, text=caption, text_color=_MUTED).pack(anchor="w", padx=10, pady=(4, 0))
+        wrap = max(100, int(self.chat._reverse_widget_scaling(self.chat.winfo_width()) * 0.72) - 28)
+        body = ctk.CTkLabel(card, text=text, justify="left", wraplength=wrap)
+        body.pack(anchor="w", padx=10, pady=(0, 5))
+        self._bubble_labels.append(body)
+        if file_path:
+            ctk.CTkButton(card, text="Klasörde göster", command=lambda: self._show_folder(file_path)).pack(
+                anchor="w", padx=10, pady=(0, 7))
+        status = None
+        if outgoing:
+            status = ctk.CTkLabel(card, text="Gönderiliyor…", text_color=_MUTED,
+                                  justify="left", wraplength=wrap)
+            status.pack(anchor="e", padx=10, pady=(0, 5))
+            self._bubble_labels.append(status)
+        self.chat.update_idletasks()
+        self.chat._parent_canvas.yview_moveto(1)
+        return status
 
     def _append(self, line):
-        self.chat.configure(state="normal")
-        self.chat.insert("end", line + "\n")
-        self.chat.see("end")
-        self.chat.configure(state="disabled")
+        self._add_message("Sistem", line, kind="Bildirim")
+
+    def _show_folder(self, path):
+        file = Path(path).absolute()
+        try:
+            if not file.is_file():
+                raise OSError("Dosya bulunamadı.")
+            if sys.platform == "win32":
+                os.startfile(str(file.parent))
+                return
+            opener = "open" if sys.platform == "darwin" else "xdg-open"
+            process = subprocess.Popen([opener, str(file.parent)])
+        except OSError as exc:
+            messagebox.showerror("Klasör açılamadı", str(exc))
+            return
+
+        def check():
+            status = process.poll()
+            if self.connection_state is ConnectionState.CLOSING:
+                return
+            if status is None:
+                self.after(100, check)
+            elif status != 0:
+                messagebox.showerror("Klasör açılamadı", "Dosyanın klasörü açılamadı.")
+
+        check()
+
+    async def _shutdown(self, client, closing_future):
+        # Let an already scheduled close finish, or cancel the other network jobs first.
+        closing = asyncio.wrap_future(closing_future) if closing_future is not None else None
+        if closing is not None:
+            await asyncio.wait({closing}, timeout=2)
+        current = asyncio.current_task()
+        pending = asyncio.all_tasks() - {current}
+        for task in pending:
+            task.cancel()
+        if pending:
+            done, pending = await asyncio.wait(pending, timeout=2)
+            await asyncio.gather(*done, return_exceptions=True)
+            if pending:
+                raise TimeoutError("Bekleyen ağ görevleri durmadı.")
+        if closing is not None and closing.done() and not closing.cancelled():
+            await closing
+        elif client is not None:
+            await asyncio.wait_for(client.close(), timeout=2)
+        await asyncio.wait_for(self.loop.shutdown_asyncgens(), timeout=1)
 
     def _on_close(self):
-        if self.client is not None:
-            future = asyncio.run_coroutine_threadsafe(self.client.close(), self.loop)
-            try:
-                future.result(timeout=1)
-            except Exception:
-                pass
-        self.loop.call_soon_threadsafe(self.loop.stop)
+        if self.connection_state is ConnectionState.CLOSING:
+            return
+        client, closing_future = self.client, self._close_future
+        self._attempt = None
+        self._set_state(ConnectionState.CLOSING)
+        self.theme_menu.configure(state="disabled")
+        self.after_cancel(self._event_poll)
+        self._shutdown_future = asyncio.run_coroutine_threadsafe(
+            self._shutdown(client, closing_future), self.loop)
+        self._shutdown_future.add_done_callback(lambda _: self.loop.call_soon_threadsafe(self.loop.stop))
+        self._shutdown_deadline = time.monotonic() + 8
+        self._finish_shutdown()
+
+    def _finish_shutdown(self):
+        if self.loop_thread.is_alive():
+            if self._shutdown_deadline is not None and time.monotonic() >= self._shutdown_deadline:
+                self._shutdown_deadline = None
+                self.status.configure(text="Kapanış tamamlanmadı: ağ iş parçacığı durmadı.")
+                messagebox.showerror("Kapanış hatası", "Ağ iş parçacığı zamanında durmadı.")
+            self.after(250 if self._shutdown_deadline is None else 50, self._finish_shutdown)
+            return
+        error = self._shutdown_future.exception()
+        if error is not None:
+            messagebox.showerror("Kapanış hatası", str(error) or type(error).__name__)
+        self.client = None
+        for callback in self.tk.splitlist(self.tk.call("after", "info")):
+            self.after_cancel(callback)
         self.destroy()
 
 
