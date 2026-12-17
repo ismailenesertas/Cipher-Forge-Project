@@ -85,8 +85,14 @@ python client.py --host <SUNUCU_IP> --name ali --mode insecure
 Güvenli kipte iki istemci için de `--mode secure` seçin. Anahtar yöntemi `RSA`, `DH`, `ECC` veya `KYBER` olabilir; varsayılan post-kuantum `KYBER`'dir. Güvenli kipte büyük dosyalar yavaş aktarılır (1 MB ≈ 39 sn), demoda küçük PDF kullanın. Masaüstü arayüzü için:
 
 ```bash
-cd Client
-python gui.py
+python Client/gui.py
+```
+
+Sunucu adresi, port, ad, mod ve yöntem pencereden girilir. İsterseniz komut satırından da verilebilir; pencere bu değerlerle dolu açılır, `--connect` ile kendiliğinden bağlanır:
+
+```bash
+python Client/gui.py --host <SUNUCU_IP> --port 5000 --name ali --mode secure --kex KYBER --connect
+python Client/gui.py --host <SUNUCU_IP> --port 5000 --name veli --mode secure --kex KYBER --connect
 ```
 
 ### Testler

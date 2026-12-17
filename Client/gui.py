@@ -1,5 +1,15 @@
-"""Cipher Forge desktop chat interface (customtkinter)."""
+"""Cipher Forge desktop chat interface (customtkinter).
 
+Kullanım:
+    python Client/gui.py
+    python Client/gui.py --host 172.20.10.2 --port 5000 --name ali --mode secure --kex KYBER
+    python Client/gui.py --host 172.20.10.2 --name ali --mode secure --connect
+
+Parametreler yalnızca pencere alanlarını doldurur; --connect verilirse pencere açılınca
+kendiliğinden bağlanır. Değerler pencerede yine değiştirilebilir.
+"""
+
+import argparse
 import asyncio
 import os
 import queue
@@ -472,8 +482,55 @@ class CipherForgeGui(ctk.CTk):
         self.destroy()
 
 
-def main():
+_MODE_LABELS = {mode: label for label, mode in _MODES.items()}
+_KEX_METHODS = ("RSA", "DH", "ECC", "KYBER")
+
+
+def parse_args(argv=None):
+    """Komut satırı parametrelerini okur. Hepsi isteğe bağlıdır."""
+    parser = argparse.ArgumentParser(description="Cipher Forge arayüzlü istemci")
+    parser.add_argument("--host", help="sunucu IP adresi (ör. 172.20.10.2)")
+    parser.add_argument("--port", type=int, help=f"sunucu portu (varsayılan {P.DEFAULT_PORT})")
+    parser.add_argument("--name", help="kullanıcı adı (iki istemcide farklı olmalı)")
+    parser.add_argument("--mode", choices=tuple(_MODE_LABELS), help="insecure ya da secure")
+    parser.add_argument("--kex", choices=_KEX_METHODS, type=str.upper,
+                        help="güvenli mod anahtar yöntemi (varsayılan KYBER)")
+    parser.add_argument("--connect", action="store_true", help="pencere açılınca kendiliğinden bağlan")
+    args = parser.parse_args(argv)
+    if args.port is not None and not 1 <= args.port <= 65535:
+        parser.error("--port 1-65535 arasında olmalı")
+    if args.connect and not args.name:
+        parser.error("--connect için --name gerekli")
+    return args
+
+
+def _fill(entry, value):
+    entry.delete(0, "end")
+    entry.insert(0, value)
+
+
+def apply_args(app, args):
+    """Verilen parametrelerle pencere alanlarını doldurur; --connect varsa bağlanmayı başlatır."""
+    if args.host:
+        _fill(app.host_entry, args.host)
+    if args.port is not None:
+        _fill(app.port_entry, str(args.port))
+    if args.name:
+        _fill(app.name_entry, args.name)
+    if args.kex:
+        app.kex_menu.set(args.kex)
+    if args.mode:
+        label = _MODE_LABELS[args.mode]
+        app.mode_menu.set(label)
+        app._mode_changed(label)
+    if args.connect:
+        app.after(200, app._connect)   # pencere çizildikten sonra bağlan
+
+
+def main(argv=None):
+    args = parse_args(argv)
     app = CipherForgeGui()
+    apply_args(app, args)
     app.mainloop()
 
 
