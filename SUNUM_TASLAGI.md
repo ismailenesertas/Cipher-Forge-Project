@@ -46,7 +46,7 @@
 
 ## Slayt 6 · Doğrulama
 
-- 147 otomatik test: FIPS 180-4, FIPS 197, FIPS 202, FIPS 203, SP 800-38A, RFC 4231, RFC 5869 ve Wycheproof vektörleri, ayrıca uçtan uca aktarımlar.
+- 179 otomatik test (Windows'ta 178'i geçer; kalan test macOS klasör yolunu dener): FIPS 180-4, FIPS 197, FIPS 202, FIPS 203, SP 800-38A, RFC 4231, RFC 5869 ve Wycheproof vektörleri, ayrıca uçtan uca aktarımlar.
 - Güvenli metin ve PDF aktarımı dört anahtar yöntemiyle doğrulandı.
 - Manuel AES, PyCryptodome ile aynı şifreli metni üretiyor.
 

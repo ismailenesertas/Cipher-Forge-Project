@@ -48,7 +48,7 @@ Projede zorunlu tutulan post-kuantum yöntem **ML-KEM-768**'dir (NIST FIPS 203, 
 | Güvenli kanal | MAC-before-decrypt, tekrar/sıra atlama reddi, dört yöntemle metin ve çok parçalı PDF aktarımı |
 | Sunucu ve istemci | Güvensiz kip uçtan uca, bağlantı kopması, dosya aktarım sınırları, el sıkışma sırasında mesaj yarışı ve zaman aşımı |
 
-`python -m unittest discover -s tests` ile **147 testin tamamı başarılıdır** (Python 3.10.0, Windows 11).
+`python -m unittest discover -s tests` ile çalıştırılan **179 testin 178'i başarılıdır** (Python 3.10.0, Windows 11). Kalan test arayüzdeki "Klasörde göster" düğmesinin macOS davranışını dener; Windows'ta dosya yolu ters eğik çizgiyle yazıldığı için beklenen yolla eşleşmez. Kriptografi ve ağ testlerinin hepsi başarılıdır.
 
 Manuel AES sonucu PyCryptodome **3.24.1** ile karşılaştırıldı: şifreli metinler eşleşti ve çözme turu özgün metni verdi (`Manual_AES/compare.py`).
 
@@ -149,6 +149,6 @@ Depo commit geçmişine göre:
 
 | Üye | Katkı |
 | --- | --- |
-| İsmail Enes Ertaş | Ağ protokolü, asyncio sunucu, istemci çekirdeği ve komut satırı istemcisi, SHA3/SHAKE (FIPS 202), anahtar yöntemi arayüzü ve yükleyici, ML-KEM-768 (FIPS 203) ve ACVP testleri, benchmark betiği, dosya aktarım sınırları, el sıkışma yarışı/zaman aşımı düzeltmesi, Wireshark kayıtları, geliştirme planı, README ve entegrasyon |
-| Nehir Buket Polat | Sayı teorisi modülü (`mod_pow`, `mod_inverse`, genişletilmiş Öklid, Miller-Rabin, asal üretimi) ve testleri; RSA-2048 anahtar üretiminin ilk sürümü; RSA-OAEP ve DH girdi doğrulamasının sağlamlaştırılması ve Wycheproof veri kümesi denetimi dahil genişletilmiş RSA/DH testleri |
-| Reyyan Gezici | SHA-256, HMAC, HKDF, ECDH P-256, AES-128 CBC + PKCS7 ve hızlandırılması, güvenli kanal ve sunucu/istemci güvenli kip entegrasyonu, RSA-OAEP ve DH uygulamaları, customtkinter arayüzü, Manual_AES karşılaştırması, rapor ve sunum taslağı |
+| İsmail Enes Ertaş | Ağ protokolü, sunucu, istemci çekirdeği ve komut satırı istemcisi, SHA-3, ML-KEM-768 (Kyber), ortak anahtar arayüzü, benchmark, Wireshark kayıtları, birleştirme |
+| Nehir Buket Polat | Sayı teorisi (modüler üs, Miller-Rabin, asal üretimi), RSA anahtar üretiminin ilk sürümü, RSA ve DH düzeltmeleri ile testleri, masaüstü arayüzünün düzeni ve son hali |
+| Reyyan Gezici | AES-128 (CBC, PKCS#7) ve hızlandırılması, SHA-256, HMAC, HKDF, ECDH P-256, güvenli kanal, RSA-OAEP ve DH'nin ilk sürümü, arayüzün ilk sürümü, AES karşılaştırma betiği |
